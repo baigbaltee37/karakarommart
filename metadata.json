@@ -1,0 +1,6 @@
+{
+  "name": "KARAKAROM MART – Premium Pakistani Dry Fruits",
+  "description": "Premium mountain-harvested dry fruits, nuts, Hunza apricots, and royal gift hampers delivered fresh nationwide across Pakistan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
