@@ -320,23 +320,6 @@ export const HomePage: React.FC = () => {
               <p className="text-sm text-white/85 leading-relaxed font-light">
                 {settings.specialOffer.bannerSubtitle}
               </p>
-
-              <div className="pt-2 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                <div className="bg-[#FAF7F2] text-[#0D3022] px-4 py-2.5 rounded-xl border border-[#C59B27] font-mono font-bold text-sm tracking-wider flex items-center gap-2">
-                  <span className="text-xs text-slate-500 font-sans">Coupon:</span>
-                  <span>{settings.specialOffer.couponCode}</span>
-                </div>
-
-                <button
-                  onClick={() => {
-                    setSelectedCategory(null);
-                    setCurrentView('shop');
-                  }}
-                  className="px-6 py-2.5 bg-[#C59B27] text-[#0D3022] text-xs font-bold rounded-xl hover:bg-[#D4AF37] transition-all"
-                >
-                  Claim 10% Discount Now
-                </button>
-              </div>
             </div>
 
             {/* Decorative Gold Leaf Background */}
