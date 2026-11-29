@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Search, Package, Truck, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { Search, Truck, AlertCircle, Lock, Phone } from 'lucide-react';
 import { Order } from '../types';
 
 export const OrderTrackingPage: React.FC = () => {
   const [orderQuery, setOrderQuery] = useState('');
+  const [verifyPhone, setVerifyPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [order, setOrder] = useState<Order | null>(null);
   const [error, setError] = useState('');
@@ -21,7 +22,10 @@ export const OrderTrackingPage: React.FC = () => {
 
     setLoading(true);
     try {
-      const res = await fetch(`/api/orders/${encodeURIComponent(query)}`);
+      const phoneParam = verifyPhone.trim()
+        ? `?phone=${encodeURIComponent(verifyPhone.trim())}`
+        : '';
+      const res = await fetch(`/api/orders/${encodeURIComponent(query)}${phoneParam}`);
       const data = await res.json();
       if (res.ok && data.success && data.order) {
         setOrder(data.order);
@@ -52,25 +56,38 @@ export const OrderTrackingPage: React.FC = () => {
 
       {/* Search Input Box */}
       <div className="bg-white rounded-2xl border border-[#E6DEC8] p-6 sm:p-8 shadow-xs max-w-2xl mx-auto">
-        <form onSubmit={handleTrack} className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <input
-              type="text"
-              placeholder="e.g. KM-2026-10492"
-              value={orderQuery}
-              onChange={(e) => setOrderQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 text-sm uppercase bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 placeholder:normal-case focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
-            />
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
-          </div>
+        <form onSubmit={handleTrack} className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                placeholder="Order Number (e.g. KM-2026-10492)"
+                value={orderQuery}
+                onChange={(e) => setOrderQuery(e.target.value)}
+                className="w-full pl-10 pr-4 py-3 text-sm uppercase bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 placeholder:normal-case focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
+              />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-6 py-3 bg-[#0D3022] text-[#FAF7F2] text-xs font-bold rounded-xl hover:bg-[#114232] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {loading ? <span>Searching...</span> : <span>Track Order</span>}
-          </button>
+            <div className="relative flex-1">
+              <input
+                type="tel"
+                placeholder="Optional: mobile # to view recipient & address"
+                value={verifyPhone}
+                onChange={(e) => setVerifyPhone(e.target.value)}
+                className="w-full pl-10 pr-4 py-3 text-sm bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 placeholder:text-xs focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
+              />
+              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-6 py-3 bg-[#0D3022] text-[#FAF7F2] text-xs font-bold rounded-xl hover:bg-[#114232] transition-colors disabled:opacity-50 flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              {loading ? <span>Searching...</span> : <span>Track Order</span>}
+            </button>
+          </div>
         </form>
 
         {error && (
@@ -130,9 +147,26 @@ export const OrderTrackingPage: React.FC = () => {
                 Tracking Airway Bill: <strong>{order.trackingNumber}</strong>
               </p>
             )}
-            <p className="text-slate-600">
-              Destination: {order.customer.city} · Recipient: {order.customer.fullName}
-            </p>
+            {order.piiRedacted ? (
+              <div className="space-y-1">
+                <p className="text-slate-600">
+                  Destination: <strong>{order.customer.city}</strong>
+                </p>
+                <p className="text-[11px] text-slate-500 flex items-center gap-1.5 pt-1">
+                  <Lock className="w-3.5 h-3.5 text-[#C59B27] flex-shrink-0" />
+                  <span>Recipient name, phone number, and street address are hidden for privacy. Enter the order&apos;s mobile number above to view full delivery details.</span>
+                </p>
+              </div>
+            ) : (
+              <div className="text-slate-600 space-y-0.5">
+                <p>
+                  Destination: <strong>{order.customer.city}</strong> · Recipient: <strong>{order.customer.fullName}</strong>
+                </p>
+                {order.customer.address && (
+                  <p>Delivery Address: {order.customer.address}</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Products Summary */}

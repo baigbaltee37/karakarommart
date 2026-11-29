@@ -10,13 +10,13 @@
  * - DO NOT include spaces, dashes, or parentheses
  * 
  * Examples:
- * - For Pakistani number 0300 8594210 -> use '923008594210'
+ * - For Pakistani number 0315 5449778 -> use '923155449778'
  * - For Pakistani number 0345 1234567 -> use '923451234567'
  * 
  * If you leave this string empty (''), the website will display a friendly setup
  * guidance banner to help you configure it, rather than opening a broken link.
  */
-export const STORE_WHATSAPP_NUMBER = '923008594210';
+export const STORE_WHATSAPP_NUMBER = '923155449778';
 
 export interface WhatsAppOrderItem {
   name: string;

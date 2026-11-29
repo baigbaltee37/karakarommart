@@ -1,4 +1,4 @@
-export type WeightOption = '250g' | '500g' | '1kg' | '1.5kg';
+export type WeightOption = string;
 
 export interface ProductVariant {
   weight: WeightOption;
@@ -37,6 +37,7 @@ export interface Product {
   isOrganic?: boolean;
   specialOfferDiscount?: number; // e.g. 10 for 10%
   tasteProfile?: string;
+  adminNote?: string;
   archived?: boolean;
   createdAt?: string;
 }
@@ -89,6 +90,7 @@ export interface Order {
   updatedAt?: string;
   trackingNumber?: string;
   courier?: string; // e.g. "TCS", "Leopards Courier", "Trax"
+  piiRedacted?: boolean;
 }
 
 export interface CustomerReview {
@@ -118,7 +120,60 @@ export interface StoreSettings {
     phone: string;
     whatsapp: string;
     email: string;
-    address: string;
+    address?: string;
     workingHours: string;
   };
 }
+
+export type AdminRole = 'super_admin' | 'product_manager' | 'order_manager' | 'viewer';
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  name?: string;
+  role: AdminRole;
+  isActive: boolean;
+  isSetupComplete?: boolean;
+  twoFactorEnabled: boolean;
+  failedLoginCount?: number;
+  isLocked?: boolean;
+  lockedUntil?: string | null;
+  lastLoginAt?: string;
+  lastLoginIp?: string;
+  createdAt: string;
+}
+
+export interface AdminSessionInfo {
+  id: string;
+  adminId: string;
+  email: string;
+  role: AdminRole;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+  lastActivityAt: string;
+  expiresAt: string;
+  isCurrent?: boolean;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  category: 'auth' | 'product' | 'order' | 'admin' | 'settings' | 'security';
+  target?: string;
+  details: string;
+  ip: string;
+  severity: 'info' | 'warning' | 'critical';
+}
+
+export interface SecuritySettings {
+  idleTimeoutMinutes: number;
+  sessionMaxHours: number;
+  require2FAForAdmins: boolean;
+  maxFailedAttempts: number;
+  lockoutMinutes: number;
+}
+

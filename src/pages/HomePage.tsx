@@ -12,9 +12,9 @@ export const HomePage: React.FC = () => {
   const [isSubscribing, setIsSubscribing] = useState(false);
 
   // Best selling products
-  const bestSellers = products.filter((p) => p.isBestSeller).slice(0, 8);
-  // Gift boxes
-  const giftBoxes = products.filter((p) => p.categories.includes('premium-gift-boxes'));
+  const bestSellers = products.filter((p) => !p.archived && p.isBestSeller).slice(0, 8);
+  // Featured Mountain Specialties & Botanicals
+  const featuredSpecialties = products.filter((p) => !p.archived && p.isFeatured).slice(0, 4);
 
   const handleCategoryClick = (catId: string) => {
     setSelectedCategory(catId);
@@ -81,7 +81,7 @@ export const HomePage: React.FC = () => {
 
               {/* Authentic Description */}
               <p className="text-sm sm:text-base text-white/85 max-w-2xl leading-relaxed mx-auto lg:mx-0 font-light">
-                Direct from high-altitude family orchards watered by glacial streams. Sun-dried on natural mountain terraces without chemical fumigation. Enjoy unbroken Skardu walnut kernels, paper-shell Gilgit almonds, sweet Hunza apricots, and royal Chilgoza pine nuts.
+                Direct from high-altitude family orchards watered by glacial streams. Enjoy organic sun-dried Hunza apricots, local &amp; green Skardu walnuts, Injeer, White &amp; Black Kilow, pure Karakoram Shilajit, cold-pressed apricot oil, and mountain berry jams.
               </p>
 
               {/* Action Buttons */}
@@ -128,8 +128,8 @@ export const HomePage: React.FC = () => {
             <div className="lg:col-span-5 relative">
               <div className="relative rounded-2xl overflow-hidden border-2 border-[#C59B27]/40 shadow-2xl bg-[#092218]">
                 <img
-                  src="https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=800&q=80"
-                  alt="Premium Pakistani Dry Fruits Assortment"
+                  src="/images/products/apricots_sun_drying.jpg"
+                  alt="Sun-drying mountain apricots in the high valleys"
                   className="w-full h-[380px] sm:h-[440px] object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0D3022] via-transparent to-transparent opacity-80" />
@@ -165,11 +165,11 @@ export const HomePage: React.FC = () => {
             Shop by Category
           </h2>
           <p className="text-sm text-slate-600 mt-2">
-            From Kagzi almonds and Hunza apricots to royal Ajwa dates and bespoke velvet hampers.
+            From sun-dried Hunza apricots, local walnuts, and Kilow to pure Shilajit, mountain herbs, cold-pressed oil, and artisanal jams.
           </p>
         </div>
 
-        {/* Categories Grid (10 Categories) */}
+        {/* Categories Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 sm:gap-5">
           {categories.map((cat) => (
             <button
@@ -292,7 +292,14 @@ export const HomePage: React.FC = () => {
               </div>
               <h3 className="font-serif text-lg font-bold text-slate-900">Nationwide Support</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Responsive support on WhatsApp (+92 300 8594210), nationwide Cash on Delivery, and an unconditional 7-day freshness guarantee.
+                Responsive 24-hour support on WhatsApp &amp; phone (
+                <a
+                  href={`tel:${settings.contact.phone.replace(/[^+\d]/g, '')}`}
+                  className="font-semibold text-[#0D3022] hover:underline"
+                >
+                  {settings.contact.phone}
+                </a>
+                ), nationwide Cash on Delivery, and an unconditional 7-day freshness guarantee.
               </p>
             </div>
           </div>
@@ -342,73 +349,78 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
-      {/* 8. GIFT BOXES & PREMIUM COLLECTIONS */}
+      {/* 8. FEATURED MOUNTAIN SPECIALTIES & BOTANICALS */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between mb-8 sm:mb-12 gap-4">
           <div>
             <span className="text-xs font-semibold uppercase tracking-widest text-[#C59B27]">
-              Royal Pakistani Hospitality
+              Rare Karakoram Reserves
             </span>
             <h2 className="font-serif text-2xl sm:text-4xl font-bold text-slate-900 mt-1">
-              Luxury Gift Boxes & Hampers
+              Featured Mountain Specialties &amp; Oils
             </h2>
             <p className="text-sm text-slate-600 mt-1">
-              Imperial velvet chests, carved Hunza walnut wood boxes, and celebratory wedding favors.
+              High-altitude Shilajit resin, cold-pressed apricot oil, traditional White &amp; Black Kilow, and wild Seabuckthorn harvests.
             </p>
           </div>
           <button
-            onClick={() => handleCategoryClick('premium-gift-boxes')}
+            onClick={() => {
+              setSelectedCategory(null);
+              setCurrentView('shop');
+            }}
             className="text-xs font-bold text-[#0D3022] hover:text-[#C59B27] flex items-center gap-1 pb-1 transition-colors"
           >
-            <span>Explore All Hampers</span>
+            <span>Explore Full Catalog</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {giftBoxes.map((box) => (
+          {featuredSpecialties.map((item) => (
             <div
-              key={box.id}
+              key={item.id}
               className="bg-white rounded-2xl border border-[#E8E2D5] overflow-hidden flex flex-col sm:flex-row shadow-sm hover:shadow-md transition-all group"
             >
               <div className="sm:w-1/2 aspect-square sm:aspect-auto overflow-hidden bg-[#FAF7F2]">
                 <img
-                  src={box.images[0]}
-                  alt={box.name}
+                  src={item.images[0]}
+                  alt={item.name}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 />
               </div>
               <div className="sm:w-1/2 p-6 flex flex-col justify-between">
                 <div>
                   <div className="text-[11px] text-[#C59B27] font-bold uppercase tracking-wider mb-1">
-                    {box.origin}
+                    {item.origin}
                   </div>
                   <h3 className="font-serif text-lg sm:text-xl font-bold text-slate-900 leading-tight">
-                    {box.name}
+                    {item.name}
                   </h3>
-                  {box.urduName && (
-                    <p className="text-xs text-slate-400 mt-0.5">{box.urduName}</p>
+                  {item.urduName && (
+                    <p className="text-xs text-slate-400 mt-0.5">{item.urduName}</p>
                   )}
                   <p className="text-xs text-slate-600 mt-3 line-clamp-3 leading-relaxed">
-                    {box.description}
+                    {item.description}
                   </p>
                 </div>
 
                 <div className="pt-4 border-t border-slate-100 mt-4 flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] text-slate-500 block">Starting from</span>
+                    <span className="text-[10px] text-slate-500 block">
+                      {item.variants[0]?.weight ? `From (${item.variants[0].weight})` : 'Starting from'}
+                    </span>
                     <span className="font-serif text-lg font-bold text-[#0D3022]">
-                      Rs. {box.variants[0]?.price.toLocaleString('en-PK')}
+                      Rs. {item.variants[0]?.price.toLocaleString('en-PK')}
                     </span>
                   </div>
 
                   <button
                     onClick={() => {
-                      setSelectedProduct(box);
+                      setSelectedProduct(item);
                     }}
                     className="px-4 py-2 bg-[#0D3022] text-[#FAF7F2] text-xs font-semibold rounded-lg hover:bg-[#114232] transition-colors flex items-center gap-1.5"
                   >
-                    <span>View Box</span>
+                    <span>View Item</span>
                     <ArrowRight className="w-3.5 h-3.5 text-[#C59B27]" />
                   </button>
                 </div>
@@ -524,7 +536,7 @@ export const HomePage: React.FC = () => {
             Subscribe to Mountain Harvest News
           </h3>
           <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-            Receive notifications when new seasonal batches of Hunza apricots, Chilgoza, and fresh walnuts arrive. Exclusive coupon discounts included.
+            Receive notifications when new seasonal batches of Hunza apricots, fresh Shilajit, Kilow, and mountain walnuts arrive. Exclusive coupon discounts included.
           </p>
 
           <form onSubmit={handleNewsletterSubmit} className="max-w-md mx-auto flex flex-col sm:flex-row gap-2 pt-2">

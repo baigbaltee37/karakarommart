@@ -82,7 +82,15 @@ export const PolicyPage: React.FC<PolicyProps> = ({ type }) => {
             <section className="space-y-2">
               <h2 className="font-bold text-slate-900 text-base">2. How to Request a Return or Replacement</h2>
               <p>
-                Simply take a quick photo of the parcel and message our dedicated WhatsApp care line at <strong>+92 300 8594210</strong> or email <strong>info@karakarommart.com</strong> with your Order Reference Number. You do not have to fill out complicated forms.
+                Simply take a quick photo of the parcel and message our dedicated WhatsApp &amp; phone care line at{' '}
+                <a href="tel:+923155449778" className="font-bold text-[#0D3022] hover:underline">
+                  +92 315 5449778
+                </a>{' '}
+                or email{' '}
+                <a href="mailto:skardubhai1@gmail.com" className="font-bold text-[#0D3022] hover:underline">
+                  skardubhai1@gmail.com
+                </a>{' '}
+                with your Order Reference Number. You do not have to fill out complicated forms.
               </p>
             </section>
 

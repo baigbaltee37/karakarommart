@@ -26,7 +26,9 @@ export const ShopPage: React.FC = () => {
         const matchesUrdu = product.urduName?.toLowerCase().includes(query);
         const matchesDesc = product.description.toLowerCase().includes(query);
         const matchesOrigin = product.origin.toLowerCase().includes(query);
-        if (!matchesName && !matchesUrdu && !matchesDesc && !matchesOrigin) {
+        const matchesTaste = product.tasteProfile?.toLowerCase().includes(query);
+        const matchesCat = product.categories.some((c) => c.toLowerCase().includes(query));
+        if (!matchesName && !matchesUrdu && !matchesDesc && !matchesOrigin && !matchesTaste && !matchesCat) {
           return false;
         }
       }
@@ -39,8 +41,8 @@ export const ShopPage: React.FC = () => {
 
       return true;
     }).sort((a, b) => {
-      const priceA = a.variants[0]?.price || 0;
-      const priceB = b.variants[0]?.price || 0;
+      const priceA = Math.min(...a.variants.map((v) => v.price));
+      const priceB = Math.min(...b.variants.map((v) => v.price));
 
       if (sortBy === 'price-asc') return priceA - priceB;
       if (sortBy === 'price-desc') return priceB - priceA;
@@ -66,7 +68,7 @@ export const ShopPage: React.FC = () => {
           <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
             {activeCategoryObj
               ? activeCategoryObj.description
-              : 'Pure, chemical-free dry fruits harvested from northern mountain valleys of Hunza, Gilgit, Skardu, and Balochistan. Select package weights from 250 g to 1 kg.'}
+              : 'Pure, chemical-free dry fruits, mountain botanicals, Shilajit, cold-pressed oils, and jams harvested from Hunza, Gilgit, Skardu, and Chitral. Select tailored pack sizes from 5g jars to 1 kg packs.'}
           </p>
         </div>
       </div>

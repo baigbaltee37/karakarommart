@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Category, Product, StoreSettings } from '../types';
+import { AdminRole, Category, Product, StoreSettings } from '../types';
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS, INITIAL_SETTINGS } from '../data/mockData';
 
 export type CurrentView =
@@ -19,6 +19,15 @@ export type CurrentView =
   | 'policy-privacy'
   | 'policy-terms';
 
+export interface AdminLoginPayload {
+  token: string;
+  csrfToken: string;
+  email: string;
+  role: AdminRole;
+  twoFactorEnabled?: boolean;
+  mustConfigure2FA?: boolean;
+}
+
 interface StoreContextType {
   products: Product[];
   categories: Category[];
@@ -31,6 +40,8 @@ interface StoreContextType {
   setSelectedProduct: (product: Product | null) => void;
   lastPlacedOrderNumber: string | null;
   setLastPlacedOrderNumber: (num: string | null) => void;
+  lastPlacedOrderPhone: string | null;
+  setLastPlacedOrderPhone: (phone: string | null) => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   isLoading: boolean;
@@ -39,12 +50,19 @@ interface StoreContextType {
   addProductLocal: (product: Product) => void;
   updateSettingsLocal: (settings: StoreSettings) => void;
   adminToken: string | null;
+  csrfToken: string | null;
   adminEmail: string | null;
+  adminRole: AdminRole | null;
+  adminTwoFactorEnabled: boolean;
+  setAdminTwoFactorEnabled: (val: boolean) => void;
+  mustConfigure2FA: boolean;
+  setMustConfigure2FA: (val: boolean) => void;
   isAdminAuthenticated: boolean;
   adminAuthLoading: boolean;
   verifyAdminSession: () => Promise<boolean>;
-  loginAdmin: (token: string, email: string) => void;
+  loginAdmin: (payload: AdminLoginPayload) => void;
   logoutAdmin: () => Promise<void>;
+  adminFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
@@ -95,28 +113,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [lastPlacedOrderNumber, setLastPlacedOrderNumber] = useState<string | null>(null);
+  const [lastPlacedOrderPhone, setLastPlacedOrderPhone] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Admin Authentication State
-  const [adminToken, setAdminToken] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('km_admin_token') || null;
-    } catch {
-      return null;
-    }
-  });
-  const [adminEmail, setAdminEmail] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('km_admin_email') || 'baigbaltee37@gmail.com';
-    } catch {
-      return 'baigbaltee37@gmail.com';
-    }
-  });
+  // Admin session stored strictly in React memory + server HttpOnly cookie (never localStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
+  const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [adminTwoFactorEnabled, setAdminTwoFactorEnabled] = useState<boolean>(false);
+  const [mustConfigure2FA, setMustConfigure2FA] = useState<boolean>(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
   const [adminAuthLoading, setAdminAuthLoading] = useState<boolean>(true);
 
-  // Set current view with URL synchronization
+  // Clear any legacy localStorage admin keys cleanly
+  useEffect(() => {
+    try {
+      localStorage.removeItem('km_admin_token');
+      localStorage.removeItem('km_admin_email');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const setCurrentView = useCallback((view: CurrentView, updateHistory = true) => {
     setCurrentViewState(view);
     if (updateHistory && typeof window !== 'undefined') {
@@ -127,7 +147,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
-  // Handle browser back/forward buttons
   useEffect(() => {
     const handlePopState = () => {
       const view = getInitialViewFromPath();
@@ -137,85 +156,121 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Verify Admin Session on mount and token changes
-  const verifyAdminSession = useCallback(async (): Promise<boolean> => {
-    const token = adminToken || localStorage.getItem('km_admin_token');
-    if (!token) {
-      setIsAdminAuthenticated(false);
-      setAdminAuthLoading(false);
-      return false;
-    }
+  const clearAdminState = useCallback(() => {
+    setAdminToken(null);
+    setCsrfToken(null);
+    setAdminEmail(null);
+    setAdminRole(null);
+    setAdminTwoFactorEnabled(false);
+    setMustConfigure2FA(false);
+    setIsAdminAuthenticated(false);
+  }, []);
 
+  // Verify active Admin Session (HttpOnly cookie or memory Bearer token)
+  const verifyAdminSession = useCallback(async (): Promise<boolean> => {
     try {
+      const headers: Record<string, string> = {};
+      if (adminToken) {
+        headers.Authorization = `Bearer ${adminToken}`;
+      }
+
       const res = await fetch('/api/admin/verify', {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers,
       });
 
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.authenticated) {
           setIsAdminAuthenticated(true);
-          if (data.email) {
-            setAdminEmail(data.email);
-            localStorage.setItem('km_admin_email', data.email);
-          }
+          if (data.email) setAdminEmail(data.email);
+          if (data.role) setAdminRole(data.role);
+          if (data.csrfToken) setCsrfToken(data.csrfToken);
+          setAdminTwoFactorEnabled(Boolean(data.twoFactorEnabled));
+          setMustConfigure2FA(Boolean(data.mustConfigure2FA));
           setAdminAuthLoading(false);
           return true;
         }
       }
 
-      // If invalid/expired
-      localStorage.removeItem('km_admin_token');
-      setAdminToken(null);
-      setIsAdminAuthenticated(false);
+      clearAdminState();
       setAdminAuthLoading(false);
       return false;
-    } catch (err) {
-      console.error('Error verifying admin session:', err);
+    } catch {
       setAdminAuthLoading(false);
       return false;
     }
-  }, [adminToken]);
+  }, [adminToken, clearAdminState]);
 
   useEffect(() => {
     verifyAdminSession();
   }, [verifyAdminSession]);
 
-  const loginAdmin = useCallback((token: string, email: string) => {
-    localStorage.setItem('km_admin_token', token);
-    localStorage.setItem('km_admin_email', email);
-    setAdminToken(token);
-    setAdminEmail(email);
-    setIsAdminAuthenticated(true);
-    setCurrentView('admin');
-  }, [setCurrentView]);
+  const loginAdmin = useCallback(
+    (payload: AdminLoginPayload) => {
+      setAdminToken(payload.token);
+      setCsrfToken(payload.csrfToken);
+      setAdminEmail(payload.email);
+      setAdminRole(payload.role);
+      setAdminTwoFactorEnabled(Boolean(payload.twoFactorEnabled));
+      setMustConfigure2FA(Boolean(payload.mustConfigure2FA));
+      setIsAdminAuthenticated(true);
+      setCurrentView('admin');
+    },
+    [setCurrentView]
+  );
 
   const logoutAdmin = useCallback(async () => {
-    const token = adminToken || localStorage.getItem('km_admin_token');
-    if (token) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-      } catch {
-        // ignore network error on logout
-      }
-    }
-    localStorage.removeItem('km_admin_token');
-    setAdminToken(null);
-    setIsAdminAuthenticated(false);
-    setCurrentView('admin-login');
-  }, [adminToken, setCurrentView]);
+    try {
+      const headers: Record<string, string> = {};
+      if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
+      if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
 
-  // Route protection: If unauthenticated user navigates to '/admin', redirect to '/admin/login'
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    clearAdminState();
+    setCurrentView('admin-login');
+  }, [adminToken, csrfToken, clearAdminState, setCurrentView]);
+
+  const adminFetch = useCallback(
+    async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+      const headers = new Headers(init.headers || {});
+      if (adminToken) {
+        headers.set('Authorization', `Bearer ${adminToken}`);
+      }
+      if (csrfToken) {
+        headers.set('X-CSRF-Token', csrfToken);
+      }
+
+      const res = await fetch(input, {
+        ...init,
+        credentials: 'include',
+        headers,
+      });
+
+      if (res.status === 401) {
+        clearAdminState();
+        setCurrentView('admin-login');
+      }
+
+      return res;
+    },
+    [adminToken, csrfToken, clearAdminState, setCurrentView]
+  );
+
+  // Route protection: redirect unauthenticated visitors on /admin to /admin/login
   useEffect(() => {
     if (!adminAuthLoading && currentView === 'admin' && !isAdminAuthenticated) {
       setCurrentView('admin-login');
     }
   }, [currentView, isAdminAuthenticated, adminAuthLoading, setCurrentView]);
 
-  // Fetch initial store data from server
   const refreshProducts = async () => {
     try {
       setIsLoading(true);
@@ -229,7 +284,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const catRes = await fetch('/api/categories');
       if (catRes.ok) {
-        const data = await catRes.json();
+        const data = await res.json();
         if (data.success && data.categories) {
           setCategories(data.categories);
         }
@@ -237,13 +292,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const settingsRes = await fetch('/api/settings');
       if (settingsRes.ok) {
-        const data = await settingsRes.json();
+        const data = await res.json();
         if (data.success && data.settings) {
           setSettings(data.settings);
         }
       }
     } catch {
-      // Offline fallback: keep initial data
+      // Offline fallback
     } finally {
       setIsLoading(false);
     }
@@ -253,17 +308,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     refreshProducts();
   }, []);
 
-  // Sync scroll to top on view changes
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentView, selectedCategory]);
 
   const updateProductLocal = (updated: Product) => {
-    setProducts(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+    setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   };
 
   const addProductLocal = (newProd: Product) => {
-    setProducts(prev => [newProd, ...prev]);
+    setProducts((prev) => [newProd, ...prev]);
   };
 
   const updateSettingsLocal = (newSettings: StoreSettings) => {
@@ -284,6 +338,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSelectedProduct,
         lastPlacedOrderNumber,
         setLastPlacedOrderNumber,
+        lastPlacedOrderPhone,
+        setLastPlacedOrderPhone,
         searchQuery,
         setSearchQuery,
         isLoading,
@@ -292,12 +348,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addProductLocal,
         updateSettingsLocal,
         adminToken,
+        csrfToken,
         adminEmail,
+        adminRole,
+        adminTwoFactorEnabled,
+        setAdminTwoFactorEnabled,
+        mustConfigure2FA,
+        setMustConfigure2FA,
         isAdminAuthenticated,
         adminAuthLoading,
         verifyAdminSession,
         loginAdmin,
         logoutAdmin,
+        adminFetch,
       }}
     >
       {children}

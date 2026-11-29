@@ -8,7 +8,7 @@ import { isStoreWhatsAppConfigured, STORE_WHATSAPP_NUMBER } from '../config/what
 
 export const CheckoutPage: React.FC = () => {
   const { cart, subtotal, discountAmount, couponCode, clearCart } = useCart();
-  const { settings, setCurrentView, setLastPlacedOrderNumber } = useStore();
+  const { settings, setCurrentView, setLastPlacedOrderNumber, setLastPlacedOrderPhone } = useStore();
 
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -105,6 +105,7 @@ export const CheckoutPage: React.FC = () => {
 
       if (response.ok && data.success && data.order) {
         setLastPlacedOrderNumber(data.order.orderNumber);
+        setLastPlacedOrderPhone(phone.trim());
         clearCart();
         setCurrentView('order-confirmation');
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -116,6 +117,7 @@ export const CheckoutPage: React.FC = () => {
       // Fallback offline mock order creation
       const mockOrderNum = `KM-2026-${Math.floor(10000 + Math.random() * 90000)}`;
       setLastPlacedOrderNumber(mockOrderNum);
+      setLastPlacedOrderPhone(phone.trim());
       clearCart();
       setCurrentView('order-confirmation');
       window.scrollTo({ top: 0, behavior: 'smooth' });

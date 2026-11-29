@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Search, Menu, X, ShieldCheck, MapPin, Phone, Truck, SlidersHorizontal } from 'lucide-react';
+import { ShoppingBag, Search, Menu, X, ShieldCheck, Clock, Phone, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useCart } from '../context/CartContext';
 
@@ -38,10 +38,15 @@ export const Navbar: React.FC = () => {
                 TCS & Leopards Nationwide
               </span>
               <span className="text-white/30">·</span>
-              <span className="flex items-center gap-1">
+              <a
+                href={`https://wa.me/${settings.contact.whatsapp.replace(/[^0-9]/g, '')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 hover:text-[#C59B27] transition-colors"
+              >
                 <Phone className="w-3.5 h-3.5 text-[#C59B27]" />
                 WhatsApp: {settings.contact.whatsapp}
-              </span>
+              </a>
             </div>
           </div>
         </div>
@@ -105,11 +110,11 @@ export const Navbar: React.FC = () => {
               Shop All
             </button>
             <button
-              onClick={() => handleNavClick('shop', 'premium-gift-boxes')}
+              onClick={() => handleNavClick('shop', 'mountain-herbs')}
               className="transition-colors py-1 text-amber-900 font-medium hover:text-[#0D3022] flex items-center gap-1.5"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[#C59B27]"></span>
-              Gift Boxes
+              Shilajit &amp; Herbs
             </button>
             <button
               onClick={() => handleNavClick('about')}
@@ -143,7 +148,7 @@ export const Navbar: React.FC = () => {
             <div className="hidden md:flex relative items-center">
               <input
                 type="text"
-                placeholder="Search almonds, apricots, dates..."
+                placeholder="Search apricots, walnuts, shilajit, oil..."
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -215,7 +220,7 @@ export const Navbar: React.FC = () => {
             <div className="relative">
               <input
                 type="text"
-                placeholder="Search dry fruits, nuts, gift boxes..."
+                placeholder="Search apricots, walnuts, shilajit, jams..."
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -249,10 +254,10 @@ export const Navbar: React.FC = () => {
               Shop All Dry Fruits
             </button>
             <button
-              onClick={() => handleNavClick('shop', 'premium-gift-boxes')}
+              onClick={() => handleNavClick('shop', 'mountain-herbs')}
               className="text-left px-3 py-2 rounded-lg text-[#0D3022] font-semibold hover:bg-amber-50 flex items-center justify-between"
             >
-              <span>Luxury Gift Boxes</span>
+              <span>Shilajit &amp; Mountain Herbs</span>
               <span className="text-[11px] text-[#C59B27] font-bold">Featured</span>
             </button>
             <button
@@ -282,14 +287,21 @@ export const Navbar: React.FC = () => {
             </button>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-            <p className="flex items-center gap-1.5">
+          <div className="pt-3 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
+            <a
+              href={`tel:${settings.contact.phone.replace(/[^+\d]/g, '')}`}
+              className="flex items-center gap-1.5 hover:text-[#0D3022]"
+            >
               <Phone className="w-3.5 h-3.5 text-[#C59B27]" />
-              Support: {settings.contact.phone}
-            </p>
+              <span>Support: {settings.contact.phone}</span>
+            </a>
             <p className="flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-[#C59B27]" />
-              Direct from Gilgit & Skardu Orchards
+              <Clock className="w-3.5 h-3.5 text-[#C59B27]" />
+              <span>
+                {settings.contact.workingHours?.toLowerCase().includes('open')
+                  ? settings.contact.workingHours
+                  : `Open ${settings.contact.workingHours || '24 Hours'}`}
+              </span>
             </p>
           </div>
         </div>

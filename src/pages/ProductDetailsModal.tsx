@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
-import { X, Star, ShoppingBag, ShieldCheck, Truck, RotateCcw, Check, Sparkles, MessageCircle } from 'lucide-react';
-import { WeightOption } from '../types';
+import { X, Star, ShoppingBag, ShieldCheck, Truck, RotateCcw, Check, MessageCircle } from 'lucide-react';
+import { Product, WeightOption } from '../types';
 import { useStore } from '../context/StoreContext';
 import { useCart } from '../context/CartContext';
 import { WhatsAppCheckoutModal } from '../components/WhatsAppCheckoutModal';
 
-export const ProductDetailsModal: React.FC = () => {
-  const { selectedProduct, setSelectedProduct, products, settings } = useStore();
-  const { addToCart } = useCart();
+interface ProductDetailsContentProps {
+  selectedProduct: Product;
+  onClose: () => void;
+  onSelectRelated: (product: Product) => void;
+}
 
-  if (!selectedProduct) return null;
+const ProductDetailsContent: React.FC<ProductDetailsContentProps> = ({
+  selectedProduct,
+  onClose,
+  onSelectRelated,
+}) => {
+  const { products, settings } = useStore();
+  const { addToCart } = useCart();
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [selectedWeight, setSelectedWeight] = useState<WeightOption>(
-    selectedProduct.variants[0]?.weight || '250g'
+    selectedProduct.variants[0]?.weight || 'Half kg'
   );
   const [quantity, setQuantity] = useState(1);
   const [addedToast, setAddedToast] = useState(false);
@@ -24,30 +32,40 @@ export const ProductDetailsModal: React.FC = () => {
     selectedProduct.variants[0];
 
   const handleAddToCart = () => {
-    addToCart(selectedProduct, selectedWeight, quantity);
+    if (!currentVariant) return;
+    addToCart(selectedProduct, currentVariant.weight, quantity);
     setAddedToast(true);
     setTimeout(() => setAddedToast(false), 2000);
   };
 
-  const lineSubtotal = currentVariant.price * quantity;
+  const lineSubtotal = (currentVariant?.price || 0) * quantity;
   const isFreeDelivery = lineSubtotal >= (settings.freeDeliveryThreshold || 3500);
   const lineDeliveryFee = isFreeDelivery ? 0 : (settings.standardDeliveryFee || 250);
   const lineTotal = lineSubtotal + lineDeliveryFee;
 
-  // Find related products in the same category
+  // Find related products in the same category (exclude archived)
   const relatedProducts = products
     .filter(
       (p) =>
+        !p.archived &&
         p.id !== selectedProduct.id &&
         p.categories.some((cat) => selectedProduct.categories.includes(cat))
     )
     .slice(0, 3);
 
+  const variantCount = selectedProduct.variants.length;
+  const variantGridClass =
+    variantCount === 1
+      ? 'grid-cols-1'
+      : variantCount === 2 || variantCount === 4
+      ? 'grid-cols-2'
+      : 'grid-cols-2 sm:grid-cols-3';
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto">
       {/* Backdrop */}
       <div
-        onClick={() => setSelectedProduct(null)}
+        onClick={onClose}
         className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
       />
 
@@ -56,7 +74,7 @@ export const ProductDetailsModal: React.FC = () => {
         <div className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden border border-[#E6DEC8] z-10 my-8">
           {/* Close Button */}
           <button
-            onClick={() => setSelectedProduct(null)}
+            onClick={onClose}
             className="absolute top-4 right-4 z-20 p-2 bg-white/90 backdrop-blur-xs text-slate-500 hover:text-slate-900 rounded-full shadow-sm hover:bg-white transition-colors"
             aria-label="Close modal"
           >
@@ -86,6 +104,7 @@ export const ProductDetailsModal: React.FC = () => {
                   {selectedProduct.images.map((img, idx) => (
                     <button
                       key={idx}
+                      type="button"
                       onClick={() => setActiveImageIndex(idx)}
                       className={`relative w-16 h-16 rounded-lg overflow-hidden border-2 transition-all flex-shrink-0 ${
                         activeImageIndex === idx
@@ -122,13 +141,13 @@ export const ProductDetailsModal: React.FC = () => {
             {/* Right: Product Details & Purchase Form */}
             <div className="p-6 sm:p-8 flex flex-col justify-between">
               <div>
-                {/* Quiet Metadata Header (No static pills) */}
-                <div className="flex items-center gap-2 text-xs text-slate-500 mb-2">
+                {/* Quiet Metadata Header */}
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
                   <span className="font-medium text-[#0D3022]">{selectedProduct.origin}</span>
                   <span aria-hidden="true">·</span>
-                  <span>Harvest: {selectedProduct.harvestSeason || 'Fresh 2026 Batch'}</span>
+                  <span>{selectedProduct.harvestSeason || 'Fresh Harvest'}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="text-emerald-700 font-medium">Glacier-fed</span>
+                  <span className="text-emerald-700 font-medium">Karakoram Direct</span>
                 </div>
 
                 {/* Product Title & Urdu */}
@@ -140,7 +159,7 @@ export const ProductDetailsModal: React.FC = () => {
                 )}
 
                 {/* Rating & Stock */}
-                <div className="flex items-center gap-3 my-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 my-3 text-xs">
                   <div className="flex items-center text-[#C59B27]">
                     <Star className="w-4 h-4 fill-current" />
                     <span className="ml-1 font-bold text-slate-800 text-sm">
@@ -153,7 +172,7 @@ export const ProductDetailsModal: React.FC = () => {
                   <span className="text-slate-300">|</span>
                   <span className="text-emerald-700 font-semibold flex items-center gap-1">
                     <Check className="w-3.5 h-3.5" />
-                    In Stock in Pakistan
+                    {currentVariant?.inStock ? 'In Stock in Pakistan' : 'Currently Out of Stock'}
                   </span>
                 </div>
 
@@ -176,13 +195,14 @@ export const ProductDetailsModal: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
                     Select Package Weight:
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className={`grid ${variantGridClass} gap-2`}>
                     {selectedProduct.variants.map((v) => (
                       <button
                         key={v.weight}
+                        type="button"
                         onClick={() => setSelectedWeight(v.weight)}
                         className={`p-2.5 text-xs rounded-xl border text-left transition-all ${
-                          selectedWeight === v.weight
+                          currentVariant?.weight === v.weight
                             ? 'border-[#0D3022] bg-[#0D3022] text-white font-medium shadow-xs'
                             : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                         }`}
@@ -219,6 +239,7 @@ export const ProductDetailsModal: React.FC = () => {
                   {/* Quantity Stepper */}
                   <div className="flex items-center border border-slate-300 rounded-xl bg-slate-50 p-1">
                     <button
+                      type="button"
                       onClick={() => setQuantity(Math.max(1, quantity - 1))}
                       className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-black font-bold text-sm"
                     >
@@ -228,6 +249,7 @@ export const ProductDetailsModal: React.FC = () => {
                       {quantity}
                     </span>
                     <button
+                      type="button"
                       onClick={() => setQuantity(quantity + 1)}
                       className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-black font-bold text-sm"
                     >
@@ -237,8 +259,10 @@ export const ProductDetailsModal: React.FC = () => {
 
                   {/* Add to Cart Button */}
                   <button
+                    type="button"
                     onClick={handleAddToCart}
-                    className={`flex-1 py-3 px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-sm ${
+                    disabled={!currentVariant?.inStock}
+                    className={`flex-1 py-3 px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-sm disabled:opacity-50 ${
                       addedToast
                         ? 'bg-emerald-700 text-white'
                         : 'bg-[#0D3022] text-[#FAF7F2] hover:bg-[#114232] active:scale-[0.99]'
@@ -255,7 +279,8 @@ export const ProductDetailsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsWhatsAppModalOpen(true)}
-                  className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.99]"
+                  disabled={!currentVariant?.inStock}
+                  className="w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 flex items-center justify-center gap-2 transition-all shadow-xs active:scale-[0.99] disabled:opacity-50"
                 >
                   <MessageCircle className="w-4 h-4 fill-current text-slate-950 flex-shrink-0" />
                   <span>Order on WhatsApp • Rs. {lineSubtotal.toLocaleString('en-PK')}</span>
@@ -272,22 +297,19 @@ export const ProductDetailsModal: React.FC = () => {
                     {relatedProducts.map((rel) => (
                       <button
                         key={rel.id}
-                        onClick={() => {
-                          setSelectedProduct(rel);
-                          setActiveImageIndex(0);
-                          setSelectedWeight(rel.variants[0]?.weight || '250g');
-                        }}
+                        type="button"
+                        onClick={() => onSelectRelated(rel)}
                         className="flex items-center gap-2 p-1.5 rounded-lg border border-slate-200 hover:border-[#0D3022] text-left transition-colors flex-shrink-0"
                       >
                         <img
                           src={rel.images[0]}
-                          alt=""
+                          alt={rel.name}
                           className="w-8 h-8 rounded object-cover"
                         />
                         <div className="text-[11px] max-w-[120px] truncate">
                           <span className="font-medium text-slate-800 block truncate">{rel.name}</span>
                           <span className="text-[#0D3022] font-semibold">
-                            Rs. {rel.variants[0]?.price}
+                            Rs. {rel.variants[0]?.price.toLocaleString('en-PK')}
                           </span>
                         </div>
                       </button>
@@ -321,5 +343,20 @@ export const ProductDetailsModal: React.FC = () => {
         />
       )}
     </div>
+  );
+};
+
+export const ProductDetailsModal: React.FC = () => {
+  const { selectedProduct, setSelectedProduct } = useStore();
+
+  if (!selectedProduct) return null;
+
+  return (
+    <ProductDetailsContent
+      key={selectedProduct.id}
+      selectedProduct={selectedProduct}
+      onClose={() => setSelectedProduct(null)}
+      onSelectRelated={(rel) => setSelectedProduct(rel)}
+    />
   );
 };

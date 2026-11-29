@@ -13,26 +13,32 @@ import {
   Archive,
   Trash2,
   Search,
-  Truck,
   Eye,
-  KeyRound,
-  ExternalLink,
-  MessageCircle,
-  Clock,
-  MapPin,
-  RefreshCw,
+  Upload,
   X
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { Order, OrderStatus, Product, ProductVariant, Category } from '../types';
+import { AdminRole, Order, OrderStatus, Product, ProductVariant } from '../types';
+import { PRODUCT_IMAGE_PRESETS } from '../data/mockData';
+import { AdminSecurityPanel } from '../components/AdminSecurityPanel';
+
+const ROLE_DISPLAY: Record<AdminRole, string> = {
+  super_admin: 'Super Admin',
+  product_manager: 'Product Manager',
+  order_manager: 'Order Manager',
+  viewer: 'Viewer (Read-Only)',
+};
 
 export const AdminPage: React.FC = () => {
   const {
-    adminToken,
     adminEmail,
+    adminRole,
+    adminTwoFactorEnabled,
+    mustConfigure2FA,
     isAdminAuthenticated,
     adminAuthLoading,
     logoutAdmin,
+    adminFetch,
     settings,
     updateSettingsLocal,
     products,
@@ -41,8 +47,29 @@ export const AdminPage: React.FC = () => {
     setCurrentView
   } = useStore();
 
+  const canManageOrders = adminRole === 'super_admin' || adminRole === 'order_manager';
+  const canViewOrders = canManageOrders || adminRole === 'viewer';
+  const canManageProducts = adminRole === 'super_admin' || adminRole === 'product_manager';
+  const canViewCatalog = canManageProducts || adminRole === 'viewer';
+  const canManageSettings = adminRole === 'super_admin';
+
   // Admin tabs
-  const [activeTab, setActiveTab] = useState<'orders' | 'products' | 'categories' | 'settings'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'products' | 'categories' | 'settings' | 'security'>('orders');
+
+  // Ensure initial active tab matches role permissions
+  useEffect(() => {
+    if (mustConfigure2FA) {
+      setActiveTab('security');
+      return;
+    }
+    if (adminRole === 'product_manager' && activeTab === 'orders') {
+      setActiveTab('products');
+    } else if (adminRole === 'order_manager' && (activeTab === 'products' || activeTab === 'categories' || activeTab === 'settings')) {
+      setActiveTab('orders');
+    } else if (!canManageSettings && activeTab === 'settings') {
+      setActiveTab(canViewOrders ? 'orders' : 'security');
+    }
+  }, [adminRole, mustConfigure2FA, activeTab, canManageSettings, canViewOrders]);
 
   // Orders state
   const [orders, setOrders] = useState<Order[]>([]);
@@ -59,6 +86,11 @@ export const AdminPage: React.FC = () => {
   // Product editing / creation state
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isCreatingProduct, setIsCreatingProduct] = useState(false);
+  const [productSearch, setProductSearch] = useState('');
+  const [productSaveError, setProductSaveError] = useState('');
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadMessage, setImageUploadMessage] = useState('');
   const [productForm, setProductForm] = useState<{
     name: string;
     urduName: string;
@@ -66,29 +98,32 @@ export const AdminPage: React.FC = () => {
     categories: string[];
     description: string;
     imageUrl: string;
-    p250Price: number;
-    p250Stock: number;
-    p500Price: number;
-    p500Stock: number;
-    p1kgPrice: number;
-    p1kgStock: number;
+    variants: ProductVariant[];
     tasteProfile: string;
+    shelfLife: string;
+    storageInfo: string;
+    adminNote: string;
     isBestSeller: boolean;
+    isFeatured: boolean;
+    isOrganic: boolean;
   }>({
     name: '',
     urduName: '',
     origin: 'Hunza Valley, Gilgit-Baltistan',
-    categories: ['almonds'],
+    categories: ['dried-apricots'],
     description: '',
-    imageUrl: 'https://images.unsplash.com/photo-1508061253366-f7da158b6d46?auto=format&fit=crop&w=800&q=80',
-    p250Price: 700,
-    p250Stock: 50,
-    p500Price: 1350,
-    p500Stock: 40,
-    p1kgPrice: 2600,
-    p1kgStock: 25,
-    tasteProfile: 'Crisp & Natural',
+    imageUrl: '/images/products/apricot_double.jpg',
+    variants: [
+      { weight: 'Half kg', label: 'Half kg (500 g)', price: 800, stock: 30, inStock: true },
+      { weight: '1 kg', label: '1 kg Pack', price: 1500, stock: 20, inStock: true },
+    ],
+    tasteProfile: 'Pure Mountain Harvest',
+    shelfLife: '12 Months',
+    storageInfo: 'Store in an airtight container away from moisture and direct sunlight.',
+    adminNote: '',
     isBestSeller: false,
+    isFeatured: false,
+    isOrganic: false,
   });
 
   // Category management state
@@ -96,48 +131,41 @@ export const AdminPage: React.FC = () => {
   const [categoryForm, setCategoryForm] = useState({
     name: '',
     urduName: '',
-    image: 'https://images.unsplash.com/photo-1508061253366-f7da158b6d46?auto=format&fit=crop&w=800&q=80',
+    image: '/images/products/apricot_double.jpg',
     description: '',
   });
   const [categoryMessage, setCategoryMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  // Change Password state
-  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
-  const [newPasswordInput, setNewPasswordInput] = useState('');
-  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState('');
-  const [passwordChangeStatus, setPasswordChangeStatus] = useState<{ type: 'idle' | 'success' | 'error'; message: string }>({ type: 'idle', message: '' });
-  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   // Sync settingsForm if settings changes
   useEffect(() => {
     setSettingsForm(settings);
   }, [settings]);
 
-  // Fetch orders when token is available
-  const fetchAdminOrders = async (token: string) => {
+  // Fetch orders when authenticated and permitted
+  const fetchAdminOrders = async () => {
+    if (!canViewOrders) return;
     setIsFetchingOrders(true);
     try {
-      const res = await fetch('/api/admin/orders', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await adminFetch('/api/admin/orders');
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.orders) {
           setOrders(data.orders);
         }
       }
-    } catch (err) {
-      console.error('Failed to fetch admin orders:', err);
+    } catch {
+      // ignore
     } finally {
       setIsFetchingOrders(false);
     }
   };
 
   useEffect(() => {
-    if (adminToken && isAdminAuthenticated) {
-      fetchAdminOrders(adminToken);
+    if (isAdminAuthenticated && canViewOrders) {
+      fetchAdminOrders();
     }
-  }, [adminToken, isAdminAuthenticated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdminAuthenticated, canViewOrders]);
 
   // Route Protection Check
   if (adminAuthLoading) {
@@ -178,15 +206,12 @@ export const AdminPage: React.FC = () => {
 
   // Handle order status update
   const handleUpdateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
-    if (!adminToken) return;
+    if (!canManageOrders) return;
     setStatusUpdating(orderId);
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}/status`, {
+      const res = await adminFetch(`/api/admin/orders/${orderId}/status`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
       });
 
@@ -199,8 +224,8 @@ export const AdminPage: React.FC = () => {
           }
         }
       }
-    } catch (err) {
-      console.error('Failed to update status', err);
+    } catch {
+      // ignore
     } finally {
       setStatusUpdating(null);
     }
@@ -208,13 +233,12 @@ export const AdminPage: React.FC = () => {
 
   // Handle delete order
   const handleDeleteOrder = async (orderId: string, orderNumber: string) => {
-    if (!adminToken) return;
+    if (!canManageOrders) return;
     if (!confirm(`Are you sure you want to remove order ${orderNumber} from the system?`)) return;
 
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
+      const res = await adminFetch(`/api/admin/orders/${orderId}`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         setOrders(prev => prev.filter(o => o.id !== orderId));
@@ -222,23 +246,20 @@ export const AdminPage: React.FC = () => {
           setSelectedOrder(null);
         }
       }
-    } catch (err) {
-      console.error('Failed to delete order', err);
+    } catch {
+      // ignore
     }
   };
 
   // Handle save settings
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!canManageSettings) return;
 
     try {
-      const res = await fetch('/api/admin/settings', {
+      const res = await adminFetch('/api/admin/settings', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settingsForm)
       });
 
@@ -250,118 +271,183 @@ export const AdminPage: React.FC = () => {
           setTimeout(() => setSettingsSaved(false), 2500);
         }
       }
-    } catch (err) {
-      console.error('Failed to save settings', err);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Handle verified local image upload
+  const handleProductPhotoUpload = async (file: File) => {
+    setProductSaveError('');
+    setImageUploadMessage('');
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setProductSaveError('Only JPEG, PNG, and WebP photographs are accepted.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProductSaveError('Photo must be 5 MB or smaller.');
+      return;
+    }
+
+    setIsUploadingImage(true);
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await adminFetch('/api/admin/upload-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageData: dataUrl, mimeType: file.type }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.url) {
+        setProductForm((prev) => ({ ...prev, imageUrl: data.url }));
+        setImageUploadMessage('Authentic photo uploaded and verified!');
+      } else {
+        setProductSaveError(data.message || 'Image upload failed security verification.');
+      }
+    } catch {
+      setProductSaveError('Error uploading product photo.');
+    } finally {
+      setIsUploadingImage(false);
     }
   };
 
   // Handle save product (create or edit)
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!canManageProducts) return;
+    setProductSaveError('');
 
-    const variants: ProductVariant[] = [
-      { weight: '250g', label: '250 g Pouch', price: Number(productForm.p250Price), stock: Number(productForm.p250Stock), inStock: Number(productForm.p250Stock) > 0 },
-      { weight: '500g', label: '500 g Box', price: Number(productForm.p500Price), stock: Number(productForm.p500Stock), inStock: Number(productForm.p500Stock) > 0 },
-      { weight: '1kg', label: '1 kg Saver', price: Number(productForm.p1kgPrice), stock: Number(productForm.p1kgStock), inStock: Number(productForm.p1kgStock) > 0 },
-    ];
+    const sanitizedVariants: ProductVariant[] = productForm.variants
+      .filter((v) => v.weight.trim() !== '')
+      .map((v) => {
+        const stockNum = Math.max(0, Number(v.stock) || 0);
+        const priceNum = Math.max(0, Number(v.price) || 0);
+        return {
+          weight: v.weight.trim(),
+          label: v.label.trim() || v.weight.trim(),
+          price: priceNum,
+          stock: stockNum,
+          inStock: stockNum > 0,
+        };
+      });
+
+    if (sanitizedVariants.length === 0) {
+      setProductSaveError('Please add at least one package weight/price variant.');
+      return;
+    }
+
+    if (productForm.categories.length === 0) {
+      setProductSaveError('Please select at least one category.');
+      return;
+    }
+
+    const existingImages = editingProduct?.images?.slice(1) || [];
+    const primaryImage = productForm.imageUrl.trim() || '/images/products/photo_pending.svg';
 
     const payload = {
-      name: productForm.name,
-      urduName: productForm.urduName || undefined,
-      origin: productForm.origin,
+      name: productForm.name.trim(),
+      urduName: productForm.urduName.trim() || undefined,
+      origin: productForm.origin.trim(),
       categories: productForm.categories,
-      description: productForm.description,
-      tasteProfile: productForm.tasteProfile,
-      shelfLife: '12 Months',
-      storageInfo: 'Store in airtight container away from moisture.',
-      images: [productForm.imageUrl],
-      variants,
+      description: productForm.description.trim(),
+      tasteProfile: productForm.tasteProfile.trim() || 'Natural Mountain Harvest',
+      shelfLife: productForm.shelfLife.trim() || '12 Months',
+      storageInfo: productForm.storageInfo.trim() || 'Store in an airtight container away from moisture.',
+      adminNote: productForm.adminNote.trim() || undefined,
+      images: [primaryImage, ...existingImages.filter((img) => img !== primaryImage)],
+      variants: sanitizedVariants,
       isBestSeller: productForm.isBestSeller,
-      rating: 5.0,
-      reviewCount: 1,
+      isFeatured: productForm.isFeatured,
+      isOrganic: productForm.isOrganic,
+      rating: editingProduct?.rating || 5.0,
+      reviewCount: editingProduct?.reviewCount || 1,
     };
 
+    setIsSavingProduct(true);
     try {
       if (editingProduct) {
-        const res = await fetch(`/api/admin/products/${editingProduct.id}`, {
+        const res = await adminFetch(`/api/admin/products/${editingProduct.id}`, {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (res.ok) {
+        const data = await res.json();
+        if (res.ok && data.success) {
           await refreshProducts();
           setEditingProduct(null);
           setIsCreatingProduct(false);
+        } else {
+          setProductSaveError(data.message || 'Failed to update product.');
         }
       } else {
-        const res = await fetch('/api/admin/products', {
+        const res = await adminFetch('/api/admin/products', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        if (res.ok) {
+        const data = await res.json();
+        if (res.ok && data.success) {
           await refreshProducts();
           setIsCreatingProduct(false);
+        } else {
+          setProductSaveError(data.message || 'Failed to create product.');
         }
       }
-    } catch (err) {
-      console.error('Failed to save product', err);
+    } catch {
+      setProductSaveError('Network error saving product.');
+    } finally {
+      setIsSavingProduct(false);
     }
   };
 
   // Handle archive/unarchive product
   const handleArchiveProduct = async (productId: string) => {
-    if (!adminToken) return;
+    if (!canManageProducts) return;
     try {
-      const res = await fetch(`/api/admin/products/${productId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
+      const res = await adminFetch(`/api/admin/products/${productId}`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         await refreshProducts();
       }
-    } catch (err) {
-      console.error('Failed to toggle archive status', err);
+    } catch {
+      // ignore
     }
   };
 
   // Handle permanent delete product
   const handleDeleteProductPermanent = async (productId: string, productName: string) => {
-    if (!adminToken) return;
+    if (!canManageProducts) return;
     if (!confirm(`Are you sure you want to permanently delete "${productName}" from the store catalog? This cannot be undone.`)) return;
 
     try {
-      const res = await fetch(`/api/admin/products/${productId}?permanent=true`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
+      const res = await adminFetch(`/api/admin/products/${productId}?permanent=true`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         await refreshProducts();
       }
-    } catch (err) {
-      console.error('Failed to permanently delete product', err);
+    } catch {
+      // ignore
     }
   };
 
   // Handle create category
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken || !categoryForm.name.trim()) return;
+    if (!canManageProducts || !categoryForm.name.trim()) return;
 
     try {
-      const res = await fetch('/api/admin/categories', {
+      const res = await adminFetch('/api/admin/categories', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(categoryForm)
       });
       const data = await res.json();
@@ -370,7 +456,7 @@ export const AdminPage: React.FC = () => {
         setCategoryForm({
           name: '',
           urduName: '',
-          image: 'https://images.unsplash.com/photo-1508061253366-f7da158b6d46?auto=format&fit=crop&w=800&q=80',
+          image: '/images/products/apricot_double.jpg',
           description: '',
         });
         setIsCreatingCategory(false);
@@ -386,66 +472,20 @@ export const AdminPage: React.FC = () => {
 
   // Handle delete category
   const handleDeleteCategory = async (catId: string, catName: string) => {
-    if (!adminToken) return;
+    if (!canManageProducts) return;
     if (!confirm(`Are you sure you want to delete category "${catName}"?`)) return;
 
     try {
-      const res = await fetch(`/api/admin/categories/${catId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` }
+      const res = await adminFetch(`/api/admin/categories/${catId}`, {
+        method: 'DELETE'
       });
       if (res.ok) {
         setCategoryMessage({ type: 'success', text: `Category "${catName}" deleted.` });
         await refreshProducts();
         setTimeout(() => setCategoryMessage(null), 3000);
       }
-    } catch (err) {
-      console.error('Failed to delete category', err);
-    }
-  };
-
-  // Handle change admin password
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
-    setPasswordChangeStatus({ type: 'idle', message: '' });
-
-    if (newPasswordInput.length < 8) {
-      setPasswordChangeStatus({ type: 'error', message: 'New password must be at least 8 characters long.' });
-      return;
-    }
-    if (newPasswordInput !== confirmNewPasswordInput) {
-      setPasswordChangeStatus({ type: 'error', message: 'New passwords do not match.' });
-      return;
-    }
-
-    setIsChangingPassword(true);
-    try {
-      const res = await fetch('/api/admin/change-password', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`
-        },
-        body: JSON.stringify({
-          currentPassword: currentPasswordInput,
-          newPassword: newPasswordInput
-        })
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setPasswordChangeStatus({ type: 'success', message: 'Admin password updated and re-encrypted successfully!' });
-        setCurrentPasswordInput('');
-        setNewPasswordInput('');
-        setConfirmNewPasswordInput('');
-      } else {
-        setPasswordChangeStatus({ type: 'error', message: data.message || 'Failed to update password.' });
-      }
     } catch {
-      setPasswordChangeStatus({ type: 'error', message: 'Network error updating password.' });
-    } finally {
-      setIsChangingPassword(false);
+      // ignore
     }
   };
 
@@ -479,8 +519,16 @@ export const AdminPage: React.FC = () => {
               Live Operations Control
             </span>
             <span className="text-xs text-slate-400">·</span>
-            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-0.5 rounded-md">
-              {adminEmail || 'baigbaltee37@gmail.com'}
+            <span className="text-xs text-slate-600 font-mono bg-slate-100 px-2 py-0.5 rounded-md">
+              {adminEmail}
+            </span>
+            {adminRole && (
+              <span className="text-[11px] font-bold bg-[#0D3022] text-[#C59B27] px-2 py-0.5 rounded-md">
+                {ROLE_DISPLAY[adminRole]}
+              </span>
+            )}
+            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${adminTwoFactorEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+              {adminTwoFactorEnabled ? '2FA Verified' : '2FA Off'}
             </span>
           </div>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
@@ -489,38 +537,54 @@ export const AdminPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+          <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+            {canViewOrders && (
+              <button
+                onClick={() => setActiveTab('orders')}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                  activeTab === 'orders' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
+                }`}
+              >
+                Orders ({orders.length})
+              </button>
+            )}
+            {canViewCatalog && (
+              <button
+                onClick={() => setActiveTab('products')}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                  activeTab === 'products' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
+                }`}
+              >
+                Products ({products.length})
+              </button>
+            )}
+            {canViewCatalog && (
+              <button
+                onClick={() => setActiveTab('categories')}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                  activeTab === 'categories' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
+                }`}
+              >
+                Categories ({categories.length})
+              </button>
+            )}
+            {canManageSettings && (
+              <button
+                onClick={() => setActiveTab('settings')}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                  activeTab === 'settings' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
+                }`}
+              >
+                Store Settings
+              </button>
+            )}
             <button
-              onClick={() => setActiveTab('orders')}
+              onClick={() => setActiveTab('security')}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'orders' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
+                activeTab === 'security' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
               }`}
             >
-              Orders ({orders.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('products')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'products' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Products ({products.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('categories')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'categories' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Categories ({categories.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('settings')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${
-                activeTab === 'settings' ? 'bg-[#0D3022] text-white shadow-xs' : 'text-slate-700 hover:text-black'
-              }`}
-            >
-              Settings & Security
+              Security
             </button>
           </div>
 
@@ -654,9 +718,9 @@ export const AdminPage: React.FC = () => {
                         <td className="py-3 px-4">
                           <select
                             value={ord.status}
-                            disabled={statusUpdating === ord.id}
+                            disabled={statusUpdating === ord.id || !canManageOrders}
                             onChange={(e) => handleUpdateOrderStatus(ord.id, e.target.value as OrderStatus)}
-                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-60 ${
                               ord.status === 'Pending'
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : ord.status === 'Confirmed'
@@ -686,13 +750,15 @@ export const AdminPage: React.FC = () => {
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => handleDeleteOrder(ord.id, ord.orderNumber)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                            title="Delete order"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canManageOrders && (
+                            <button
+                              onClick={() => handleDeleteOrder(ord.id, ord.orderNumber)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              title="Delete order"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -709,41 +775,70 @@ export const AdminPage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <h2 className="font-serif text-xl font-bold text-slate-900">Dry Fruit Catalog Management</h2>
+              <h2 className="font-serif text-xl font-bold text-slate-900">Karakoram Mart Catalog Management</h2>
               <p className="text-xs text-slate-500">
-                Update prices in Pakistani Rupees, manage stock levels, or introduce new harvests.
+                Edit product names, PKR prices, package weights, images, and stock quantities anytime.
               </p>
             </div>
-            <button
-              onClick={() => {
-                setEditingProduct(null);
-                setProductForm({
-                  name: '',
-                  urduName: '',
-                  origin: 'Hunza Valley, Gilgit-Baltistan',
-                  categories: ['almonds'],
-                  description: '',
-                  imageUrl: 'https://images.unsplash.com/photo-1508061253366-f7da158b6d46?auto=format&fit=crop&w=800&q=80',
-                  p250Price: 700,
-                  p250Stock: 50,
-                  p500Price: 1350,
-                  p500Stock: 40,
-                  p1kgPrice: 2600,
-                  p1kgStock: 25,
-                  tasteProfile: 'Crisp & Natural',
-                  isBestSeller: false,
-                });
-                setIsCreatingProduct(true);
-              }}
-              className="px-4 py-2 bg-[#0D3022] text-[#FAF7F2] text-xs font-semibold rounded-xl hover:bg-[#114232] transition-colors flex items-center gap-1.5 shadow-xs"
-            >
-              <Plus className="w-4 h-4 text-[#C59B27]" />
-              <span>Add New Product</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-56">
+                <input
+                  type="text"
+                  placeholder="Search catalog products..."
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
+                />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              </div>
+              {canManageProducts && (
+                <button
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setProductSaveError('');
+                    setImageUploadMessage('');
+                    setProductForm({
+                      name: '',
+                      urduName: '',
+                      origin: 'Hunza Valley, Gilgit-Baltistan',
+                      categories: [categories[0]?.id || 'dried-apricots'],
+                      description: '',
+                      imageUrl: '/images/products/apricot_double.jpg',
+                      variants: [
+                        { weight: 'Half kg', label: 'Half kg (500 g)', price: 800, stock: 30, inStock: true },
+                        { weight: '1 kg', label: '1 kg Pack', price: 1500, stock: 20, inStock: true },
+                      ],
+                      tasteProfile: 'Pure Mountain Harvest',
+                      shelfLife: '12 Months',
+                      storageInfo: 'Store in an airtight container away from moisture and direct sunlight.',
+                      adminNote: '',
+                      isBestSeller: false,
+                      isFeatured: false,
+                      isOrganic: false,
+                    });
+                    setIsCreatingProduct(true);
+                  }}
+                  className="px-4 py-2 bg-[#0D3022] text-[#FAF7F2] text-xs font-semibold rounded-xl hover:bg-[#114232] transition-colors flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 text-[#C59B27]" />
+                  <span>Add New Product</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {products.map((p) => (
+            {products
+              .filter((p) => {
+                if (!productSearch.trim()) return true;
+                const q = productSearch.toLowerCase();
+                return (
+                  p.name.toLowerCase().includes(q) ||
+                  p.origin.toLowerCase().includes(q) ||
+                  p.categories.some((c) => c.toLowerCase().includes(q))
+                );
+              })
+              .map((p) => (
               <div
                 key={p.id}
                 className={`bg-white p-4 rounded-xl border ${p.archived ? 'opacity-60 border-dashed border-slate-300' : 'border-[#E6DEC8]'} flex flex-col justify-between shadow-xs`}
@@ -758,22 +853,34 @@ export const AdminPage: React.FC = () => {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
                         <h3 className="font-semibold text-xs text-slate-900 truncate">{p.name}</h3>
-                        {p.archived && (
-                          <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Archived</span>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {p.images[0]?.includes('photo_pending') && (
+                            <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">Photo Pending</span>
+                          )}
+                          {p.archived && (
+                            <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Archived</span>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-[11px] text-slate-400">{p.origin}</p>
-                      <div className="text-xs font-bold text-[#0D3022] mt-1">
-                        Rs. {p.variants[0]?.price} (250g) · {p.variants[1]?.price ? `Rs. ${p.variants[1].price} (500g)` : ''}
+                      <p className="text-[11px] text-slate-400 truncate">{p.origin}</p>
+                      <div className="text-[11px] font-bold text-[#0D3022] mt-1 line-clamp-2">
+                        {p.variants.map((v) => `${v.weight}: Rs. ${v.price.toLocaleString('en-PK')}`).join(' · ')}
                       </div>
                     </div>
                   </div>
 
+                  {p.adminNote && (
+                    <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 flex-shrink-0 mt-0.5" />
+                      <span>{p.adminNote}</span>
+                    </div>
+                  )}
+
                   {/* Stock Breakdown */}
-                  <div className="bg-[#FAF7F2] p-2 rounded-lg border border-[#E6DEC8]/60 text-[11px] grid grid-cols-3 gap-1 text-center mb-3">
+                  <div className="bg-[#FAF7F2] p-2 rounded-lg border border-[#E6DEC8]/60 text-[11px] flex flex-wrap justify-around gap-2 text-center mb-3">
                     {p.variants.map((v) => (
-                      <div key={v.weight}>
-                        <span className="text-slate-400 block">{v.weight}</span>
+                      <div key={v.weight} className="min-w-[64px]">
+                        <span className="text-slate-400 block truncate">{v.weight}</span>
                         <span className={`font-bold ${v.stock < 10 ? 'text-rose-600' : 'text-slate-700'}`}>
                           {v.stock} pcs
                         </span>
@@ -782,50 +889,54 @@ export const AdminPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-                  <button
-                    onClick={() => {
-                      setEditingProduct(p);
-                      setProductForm({
-                        name: p.name,
-                        urduName: p.urduName || '',
-                        origin: p.origin,
-                        categories: p.categories,
-                        description: p.description,
-                        imageUrl: p.images[0],
-                        p250Price: p.variants.find(v => v.weight === '250g')?.price || 700,
-                        p250Stock: p.variants.find(v => v.weight === '250g')?.stock || 20,
-                        p500Price: p.variants.find(v => v.weight === '500g')?.price || 1350,
-                        p500Stock: p.variants.find(v => v.weight === '500g')?.stock || 15,
-                        p1kgPrice: p.variants.find(v => v.weight === '1kg')?.price || 2600,
-                        p1kgStock: p.variants.find(v => v.weight === '1kg')?.stock || 10,
-                        tasteProfile: p.tasteProfile || '',
-                        isBestSeller: !!p.isBestSeller,
-                      });
-                      setIsCreatingProduct(true);
-                    }}
-                    className="text-[#0D3022] font-semibold hover:underline flex items-center gap-1"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" /> Edit
-                  </button>
+                {canManageProducts && (
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+                    <button
+                      onClick={() => {
+                        setEditingProduct(p);
+                        setProductSaveError('');
+                        setImageUploadMessage('');
+                        setProductForm({
+                          name: p.name,
+                          urduName: p.urduName || '',
+                          origin: p.origin,
+                          categories: p.categories.length > 0 ? p.categories : [categories[0]?.id || 'dried-apricots'],
+                          description: p.description,
+                          imageUrl: p.images[0] || '/images/products/photo_pending.svg',
+                          variants: p.variants.map((v) => ({ ...v })),
+                          tasteProfile: p.tasteProfile || '',
+                          shelfLife: p.shelfLife || '12 Months',
+                          storageInfo: p.storageInfo || '',
+                          adminNote: p.adminNote || '',
+                          isBestSeller: !!p.isBestSeller,
+                          isFeatured: !!p.isFeatured,
+                          isOrganic: !!p.isOrganic,
+                        });
+                        setIsCreatingProduct(true);
+                      }}
+                      className="text-[#0D3022] font-semibold hover:underline flex items-center gap-1"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" /> Edit
+                    </button>
 
-                  <button
-                    onClick={() => handleArchiveProduct(p.id)}
-                    className="text-slate-600 hover:text-slate-900 font-semibold text-xs ml-auto flex items-center gap-1"
-                    title={p.archived ? 'Restore to storefront' : 'Hide from storefront'}
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    <span>{p.archived ? 'Restore' : 'Archive'}</span>
-                  </button>
+                    <button
+                      onClick={() => handleArchiveProduct(p.id)}
+                      className="text-slate-600 hover:text-slate-900 font-semibold text-xs ml-auto flex items-center gap-1"
+                      title={p.archived ? 'Restore to storefront' : 'Hide from storefront'}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>{p.archived ? 'Restore' : 'Archive'}</span>
+                    </button>
 
-                  <button
-                    onClick={() => handleDeleteProductPermanent(p.id, p.name)}
-                    className="text-rose-600 hover:text-rose-800 font-semibold text-xs flex items-center gap-1"
-                    title="Permanently delete from database"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <button
+                      onClick={() => handleDeleteProductPermanent(p.id, p.name)}
+                      className="text-rose-600 hover:text-rose-800 font-semibold text-xs flex items-center gap-1"
+                      title="Permanently delete from database"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -837,18 +948,20 @@ export const AdminPage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <h2 className="font-serif text-xl font-bold text-slate-900">Dry Fruit Categories</h2>
+              <h2 className="font-serif text-xl font-bold text-slate-900">Karakoram Mart Categories</h2>
               <p className="text-xs text-slate-500">
-                Organize products into categories like Almonds, Pistachios, Dates, Gift Boxes, etc.
+                Organize products into Dried Apricots, Walnuts & Kilow, Berries & Figs, Shilajit & Herbs, and Oils & Jams.
               </p>
             </div>
-            <button
-              onClick={() => setIsCreatingCategory(true)}
-              className="px-4 py-2 bg-[#0D3022] text-[#FAF7F2] text-xs font-semibold rounded-xl hover:bg-[#114232] transition-colors flex items-center gap-1.5 shadow-xs"
-            >
-              <Plus className="w-4 h-4 text-[#C59B27]" />
-              <span>Add New Category</span>
-            </button>
+            {canManageProducts && (
+              <button
+                onClick={() => setIsCreatingCategory(true)}
+                className="px-4 py-2 bg-[#0D3022] text-[#FAF7F2] text-xs font-semibold rounded-xl hover:bg-[#114232] transition-colors flex items-center gap-1.5 shadow-xs"
+              >
+                <Plus className="w-4 h-4 text-[#C59B27]" />
+                <span>Add New Category</span>
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -874,13 +987,15 @@ export const AdminPage: React.FC = () => {
                     <p className="text-slate-500 text-[11px] line-clamp-2">{cat.description || 'Premium harvest selection.'}</p>
                     <div className="flex items-center justify-between text-slate-400 text-[11px] pt-2 border-t border-slate-100">
                       <span>{productCount} {productCount === 1 ? 'Product' : 'Products'}</span>
-                      <button
-                        onClick={() => handleDeleteCategory(cat.id, cat.name)}
-                        className="text-rose-600 hover:text-rose-800 flex items-center gap-1 font-semibold"
-                        title="Delete category"
-                      >
-                        <Trash2 className="w-3 h-3" /> Delete
-                      </button>
+                      {canManageProducts && (
+                        <button
+                          onClick={() => handleDeleteCategory(cat.id, cat.name)}
+                          className="text-rose-600 hover:text-rose-800 flex items-center gap-1 font-semibold"
+                          title="Delete category"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -890,14 +1005,13 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: STORE SETTINGS & SECURITY */}
-      {activeTab === 'settings' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Section A: Store Configuration & Delivery Settings */}
+      {/* TAB 4: STORE SETTINGS (SUPER ADMIN) */}
+      {activeTab === 'settings' && canManageSettings && (
+        <div className="max-w-3xl">
           <div className="bg-white rounded-2xl border border-[#E6DEC8] p-6 sm:p-8 shadow-xs space-y-6">
             <div className="border-b border-slate-100 pb-4">
               <h2 className="font-serif text-xl font-bold text-slate-900">
-                Storefront & Delivery Configuration
+                Storefront &amp; Delivery Configuration
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Updates take effect immediately on the live storefront.
@@ -993,12 +1107,23 @@ export const AdminPage: React.FC = () => {
               {/* Contact & WhatsApp Ordering */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Store WhatsApp Number (Orders)
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Support</label>
                   <input
                     type="text"
-                    placeholder="e.g. 923008594210"
+                    placeholder="e.g. +92 315 5449778"
+                    value={settingsForm.contact.phone}
+                    onChange={(e) => setSettingsForm({
+                      ...settingsForm,
+                      contact: { ...settingsForm.contact, phone: e.target.value }
+                    })}
+                    className="w-full px-3 py-2 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl font-mono text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Store WhatsApp Number</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 923155449778"
                     value={settingsForm.contact.whatsapp}
                     onChange={(e) => setSettingsForm({
                       ...settingsForm,
@@ -1006,18 +1131,29 @@ export const AdminPage: React.FC = () => {
                     })}
                     className="w-full px-3 py-2 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl font-mono text-slate-800"
                   />
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    International digits without + (e.g. <code>923008594210</code>)
-                  </p>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Support Email</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email Inquiries</label>
                   <input
                     type="email"
+                    placeholder="e.g. skardubhai1@gmail.com"
                     value={settingsForm.contact.email}
                     onChange={(e) => setSettingsForm({
                       ...settingsForm,
                       contact: { ...settingsForm.contact, email: e.target.value }
+                    })}
+                    className="w-full px-3 py-2 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Operating Hours</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Open 24 Hours"
+                    value={settingsForm.contact.workingHours}
+                    onChange={(e) => setSettingsForm({
+                      ...settingsForm,
+                      contact: { ...settingsForm.contact, workingHours: e.target.value }
                     })}
                     className="w-full px-3 py-2 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl"
                   />
@@ -1039,109 +1175,19 @@ export const AdminPage: React.FC = () => {
               </button>
             </form>
           </div>
-
-          {/* Section B: Security & Password Management */}
-          <div className="bg-white rounded-2xl border border-[#E6DEC8] p-6 sm:p-8 shadow-xs space-y-6">
-            <div className="border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#C59B27]" />
-                <h2 className="font-serif text-xl font-bold text-slate-900">
-                  Admin Credentials & Security
-                </h2>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Authorized owner email: <strong className="text-slate-700">{adminEmail || 'baigbaltee37@gmail.com'}</strong>
-              </p>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-600 space-y-1.5">
-              <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                <KeyRound className="w-4 h-4 text-[#C59B27]" />
-                <span>Cryptographic Protection Standards</span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-500">
-                Passwords are never stored in plain text. They are hashed using PBKDF2 with SHA-512 (100,000 iterations) and an individual 16-byte cryptographic salt. Sessions automatically expire after 24 hours.
-              </p>
-            </div>
-
-            <form onSubmit={handleChangePassword} className="space-y-4">
-              <h3 className="font-semibold text-xs text-slate-900">Change Admin Password</h3>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Current Password
-                </label>
-                <input
-                  type="password"
-                  value={currentPasswordInput}
-                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                  placeholder="Enter current password..."
-                  required
-                  className="w-full px-3.5 py-2.5 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  New Password <span className="text-slate-400 font-normal">(Min 8 characters)</span>
-                </label>
-                <input
-                  type="password"
-                  value={newPasswordInput}
-                  onChange={(e) => setNewPasswordInput(e.target.value)}
-                  placeholder="Enter new strong password..."
-                  required
-                  className="w-full px-3.5 py-2.5 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Confirm New Password
-                </label>
-                <input
-                  type="password"
-                  value={confirmNewPasswordInput}
-                  onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
-                  placeholder="Confirm new password..."
-                  required
-                  className="w-full px-3.5 py-2.5 text-xs bg-[#FAF7F2] border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
-                />
-              </div>
-
-              {passwordChangeStatus.type === 'error' && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{passwordChangeStatus.message}</span>
-                </div>
-              )}
-
-              {passwordChangeStatus.type === 'success' && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                  <span>{passwordChangeStatus.message}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isChangingPassword}
-                className="w-full py-3 bg-[#0D3022] hover:bg-[#114232] text-[#FAF7F2] text-xs font-bold rounded-xl transition-colors shadow-sm disabled:opacity-50"
-              >
-                {isChangingPassword ? 'Encrypting & Updating...' : 'Update Admin Password'}
-              </button>
-            </form>
-          </div>
         </div>
       )}
+
+      {/* TAB 5: SECURITY & ACCESS CONTROL */}
+      {activeTab === 'security' && <AdminSecurityPanel />}
 
       {/* PRODUCT CREATE / EDIT MODAL */}
       {isCreatingProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto border border-[#E6DEC8] shadow-2xl space-y-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto border border-[#E6DEC8] shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-serif text-xl font-bold text-slate-900">
-                {editingProduct ? 'Edit Dry Fruit Item' : 'Add New Dry Fruit'}
+                {editingProduct ? `Edit Product: ${editingProduct.name}` : 'Add New Product'}
               </h3>
               <button
                 onClick={() => setIsCreatingProduct(false)}
@@ -1151,30 +1197,39 @@ export const AdminPage: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveProduct} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold mb-1">Product Title</label>
-                <input
-                  type="text"
-                  value={productForm.name}
-                  onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
-                  placeholder="e.g. Gilgit Kagzi Soft-Shell Almonds"
-                  className="w-full px-3 py-2 border rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
-                  required
-                />
-              </div>
+            <form onSubmit={handleSaveProduct} className="space-y-4 text-xs">
+              {productSaveError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{productSaveError}</span>
+                </div>
+              )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Urdu Name</label>
+                  <label className="block font-semibold mb-1">Product Name</label>
+                  <input
+                    type="text"
+                    value={productForm.name}
+                    onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
+                    placeholder="e.g. Apricot Double"
+                    className="w-full px-3 py-2 border rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0D3022]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Urdu Name (Optional)</label>
                   <input
                     type="text"
                     value={productForm.urduName}
                     onChange={(e) => setProductForm({ ...productForm, urduName: e.target.value })}
-                    placeholder="e.g. بادام کاغذی"
+                    placeholder="e.g. ڈبل خوبانی"
                     className="w-full px-3 py-2 border rounded-lg bg-slate-50"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold mb-1">Mountain Origin</label>
                   <input
@@ -1186,19 +1241,48 @@ export const AdminPage: React.FC = () => {
                     required
                   />
                 </div>
+                <div>
+                  <label className="block font-semibold mb-1">Shelf Life</label>
+                  <input
+                    type="text"
+                    value={productForm.shelfLife}
+                    onChange={(e) => setProductForm({ ...productForm, shelfLife: e.target.value })}
+                    placeholder="e.g. 12 Months"
+                    className="w-full px-3 py-2 border rounded-lg bg-slate-50"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Primary Category</label>
-                <select
-                  value={productForm.categories[0] || 'almonds'}
-                  onChange={(e) => setProductForm({ ...productForm, categories: [e.target.value] })}
-                  className="w-full px-3 py-2 border rounded-lg bg-slate-50"
-                >
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
+                <label className="block font-semibold mb-1.5">Categories (Select one or more)</label>
+                <div className="flex flex-wrap gap-2 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                  {categories.map((c) => {
+                    const checked = productForm.categories.includes(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer text-[11px] font-medium transition-colors ${
+                          checked
+                            ? 'bg-[#0D3022] text-white border-[#0D3022]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="sr-only"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? productForm.categories.filter((id) => id !== c.id)
+                              : [...productForm.categories, c.id];
+                            setProductForm({ ...productForm, categories: next });
+                          }}
+                        />
+                        <span>{c.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>
@@ -1212,85 +1296,223 @@ export const AdminPage: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold mb-1">Image URL</label>
-                <input
-                  type="url"
-                  value={productForm.imageUrl}
-                  onChange={(e) => setProductForm({ ...productForm, imageUrl: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg bg-slate-50 font-mono text-[11px]"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Taste / Quality Profile</label>
+                  <input
+                    type="text"
+                    value={productForm.tasteProfile}
+                    onChange={(e) => setProductForm({ ...productForm, tasteProfile: e.target.value })}
+                    placeholder="e.g. Rich Honeyed Sweetness"
+                    className="w-full px-3 py-2 border rounded-lg bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Admin Verification Note (Optional)</label>
+                  <input
+                    type="text"
+                    value={productForm.adminNote}
+                    onChange={(e) => setProductForm({ ...productForm, adminNote: e.target.value })}
+                    placeholder="Internal reminder (e.g. Verify price before publishing)"
+                    className="w-full px-3 py-2 border rounded-lg bg-slate-50"
+                  />
+                </div>
               </div>
 
-              {/* Variants and Prices in PKR */}
-              <div className="p-3 bg-[#FAF7F2] rounded-xl border border-[#E6DEC8] space-y-3">
-                <span className="font-semibold block text-slate-800">Package Weights, PKR Prices & Stock</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="bg-white p-2 rounded-lg border border-slate-200">
-                    <span className="font-bold text-[11px] block mb-1">250g Pouch</span>
-                    <label className="block text-[10px] text-slate-400">Price (PKR)</label>
+              {/* Image URL + Verified Upload + Preset Selector + Thumbnail Preview */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block font-semibold">Product Photograph (Real Camera Photo)</label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0D3022] hover:bg-[#114232] text-white rounded-lg cursor-pointer text-[11px] font-semibold">
+                    <Upload className="w-3.5 h-3.5 text-[#C59B27]" />
+                    <span>{isUploadingImage ? 'Uploading...' : 'Upload Photo (JPG/PNG/WebP)'}</span>
                     <input
-                      type="number"
-                      value={productForm.p250Price}
-                      onChange={(e) => setProductForm({ ...productForm, p250Price: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs mb-1"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      disabled={isUploadingImage}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleProductPhotoUpload(file);
+                        e.currentTarget.value = '';
+                      }}
                     />
-                    <label className="block text-[10px] text-slate-400">Stock (Units)</label>
+                  </label>
+                </div>
+                {imageUploadMessage && (
+                  <p className="text-[11px] text-emerald-700 font-medium">{imageUploadMessage}</p>
+                )}
+                <div className="flex gap-3 items-center">
+                  <img
+                    src={productForm.imageUrl || '/images/products/photo_pending.svg'}
+                    alt="Preview"
+                    className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0"
+                  />
+                  <div className="flex-1 space-y-1.5">
                     <input
-                      type="number"
-                      value={productForm.p250Stock}
-                      onChange={(e) => setProductForm({ ...productForm, p250Stock: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs"
+                      type="text"
+                      value={productForm.imageUrl}
+                      onChange={(e) => setProductForm({ ...productForm, imageUrl: e.target.value })}
+                      placeholder="/images/products/apricot_double.jpg or upload above"
+                      className="w-full px-3 py-1.5 border rounded-lg bg-white font-mono text-[11px]"
+                      required
                     />
-                  </div>
-                  <div className="bg-white p-2 rounded-lg border border-slate-200">
-                    <span className="font-bold text-[11px] block mb-1">500g Box</span>
-                    <label className="block text-[10px] text-slate-400">Price (PKR)</label>
-                    <input
-                      type="number"
-                      value={productForm.p500Price}
-                      onChange={(e) => setProductForm({ ...productForm, p500Price: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs mb-1"
-                    />
-                    <label className="block text-[10px] text-slate-400">Stock (Units)</label>
-                    <input
-                      type="number"
-                      value={productForm.p500Stock}
-                      onChange={(e) => setProductForm({ ...productForm, p500Stock: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs"
-                    />
-                  </div>
-                  <div className="bg-white p-2 rounded-lg border border-slate-200">
-                    <span className="font-bold text-[11px] block mb-1">1kg Saver</span>
-                    <label className="block text-[10px] text-slate-400">Price (PKR)</label>
-                    <input
-                      type="number"
-                      value={productForm.p1kgPrice}
-                      onChange={(e) => setProductForm({ ...productForm, p1kgPrice: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs mb-1"
-                    />
-                    <label className="block text-[10px] text-slate-400">Stock (Units)</label>
-                    <input
-                      type="number"
-                      value={productForm.p1kgStock}
-                      onChange={(e) => setProductForm({ ...productForm, p1kgStock: Number(e.target.value) })}
-                      className="w-full px-2 py-1 border rounded text-xs"
-                    />
+                    <select
+                      value={PRODUCT_IMAGE_PRESETS.some((p) => p.url === productForm.imageUrl) ? productForm.imageUrl : ''}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setProductForm({ ...productForm, imageUrl: e.target.value });
+                        }
+                      }}
+                      className="w-full px-2.5 py-1 border rounded-lg bg-white text-[11px] text-slate-700"
+                    >
+                      <option value="">Choose from verified product photographs...</option>
+                      {PRODUCT_IMAGE_PRESETS.map((preset) => (
+                        <option key={preset.url} value={preset.url}>
+                          {preset.label} ({preset.url})
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="bestSellerCheck"
-                  checked={productForm.isBestSeller}
-                  onChange={(e) => setProductForm({ ...productForm, isBestSeller: e.target.checked })}
-                  className="rounded text-[#0D3022]"
-                />
-                <label htmlFor="bestSellerCheck" className="text-slate-700 font-medium">
-                  Feature as Best-Selling Product on Homepage
+              {/* Dynamic Variants and Prices in PKR */}
+              <div className="p-3.5 bg-[#FAF7F2] rounded-xl border border-[#E6DEC8] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">
+                    Package Weights, PKR Prices & Stock Quantities
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProductForm({
+                        ...productForm,
+                        variants: [
+                          ...productForm.variants,
+                          { weight: '500g', label: '500 g Pack', price: 1000, stock: 25, inStock: true }
+                        ]
+                      })
+                    }
+                    className="px-2.5 py-1 bg-[#0D3022] text-white text-[11px] font-semibold rounded-lg hover:bg-[#114232] flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3 text-[#C59B27]" />
+                    <span>Add Weight Option</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {productForm.variants.map((variant, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-white p-2.5 rounded-lg border border-slate-200 grid grid-cols-2 sm:grid-cols-12 gap-2 items-end"
+                    >
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Weight / Unit</label>
+                        <input
+                          type="text"
+                          value={variant.weight}
+                          onChange={(e) => {
+                            const updated = [...productForm.variants];
+                            updated[idx] = { ...updated[idx], weight: e.target.value };
+                            setProductForm({ ...productForm, variants: updated });
+                          }}
+                          placeholder="e.g. Half kg, 10g"
+                          className="w-full px-2 py-1 border rounded text-xs"
+                          required
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Display Label</label>
+                        <input
+                          type="text"
+                          value={variant.label}
+                          onChange={(e) => {
+                            const updated = [...productForm.variants];
+                            updated[idx] = { ...updated[idx], label: e.target.value };
+                            setProductForm({ ...productForm, variants: updated });
+                          }}
+                          placeholder="e.g. Half kg (500 g)"
+                          className="w-full px-2 py-1 border rounded text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Price (Rs.)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={variant.price}
+                          onChange={(e) => {
+                            const updated = [...productForm.variants];
+                            updated[idx] = { ...updated[idx], price: Number(e.target.value) };
+                            setProductForm({ ...productForm, variants: updated });
+                          }}
+                          className="w-full px-2 py-1 border rounded text-xs"
+                          required
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Stock</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={variant.stock}
+                          onChange={(e) => {
+                            const stockVal = Number(e.target.value);
+                            const updated = [...productForm.variants];
+                            updated[idx] = { ...updated[idx], stock: stockVal, inStock: stockVal > 0 };
+                            setProductForm({ ...productForm, variants: updated });
+                          }}
+                          className="w-full px-2 py-1 border rounded text-xs"
+                          required
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={productForm.variants.length <= 1}
+                          onClick={() => {
+                            const updated = productForm.variants.filter((_, i) => i !== idx);
+                            setProductForm({ ...productForm, variants: updated });
+                          }}
+                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded disabled:opacity-30"
+                          title="Remove weight option"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={productForm.isBestSeller}
+                    onChange={(e) => setProductForm({ ...productForm, isBestSeller: e.target.checked })}
+                    className="rounded text-[#0D3022]"
+                  />
+                  <span>Best Seller</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={productForm.isFeatured}
+                    onChange={(e) => setProductForm({ ...productForm, isFeatured: e.target.checked })}
+                    className="rounded text-[#0D3022]"
+                  />
+                  <span>Featured Specialty</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={productForm.isOrganic}
+                    onChange={(e) => setProductForm({ ...productForm, isOrganic: e.target.checked })}
+                    className="rounded text-[#0D3022]"
+                  />
+                  <span>Organic Mountain Grade</span>
                 </label>
               </div>
 
@@ -1304,9 +1526,10 @@ export const AdminPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#0D3022] text-[#FAF7F2] font-semibold rounded-lg hover:bg-[#114232]"
+                  disabled={isSavingProduct}
+                  className="px-5 py-2 bg-[#0D3022] text-[#FAF7F2] font-semibold rounded-lg hover:bg-[#114232] disabled:opacity-50"
                 >
-                  Save Product
+                  {isSavingProduct ? 'Saving...' : 'Save Product'}
                 </button>
               </div>
             </form>
@@ -1320,7 +1543,7 @@ export const AdminPage: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E6DEC8] shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-serif text-xl font-bold text-slate-900">
-                Add New Dry Fruit Category
+                Add New Category
               </h3>
               <button
                 onClick={() => setIsCreatingCategory(false)}
@@ -1337,7 +1560,7 @@ export const AdminPage: React.FC = () => {
                   type="text"
                   value={categoryForm.name}
                   onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })}
-                  placeholder="e.g. Pine Nuts (Chilgoza)"
+                  placeholder="e.g. Mountain Botanicals"
                   className="w-full px-3 py-2 border rounded-lg bg-slate-50"
                   required
                 />
@@ -1349,7 +1572,7 @@ export const AdminPage: React.FC = () => {
                   type="text"
                   value={categoryForm.urduName}
                   onChange={(e) => setCategoryForm({ ...categoryForm, urduName: e.target.value })}
-                  placeholder="e.g. چلغوزہ"
+                  placeholder="e.g. پہاڑی جڑی بوٹیاں"
                   className="w-full px-3 py-2 border rounded-lg bg-slate-50"
                 />
               </div>
@@ -1360,17 +1583,18 @@ export const AdminPage: React.FC = () => {
                   type="text"
                   value={categoryForm.description}
                   onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })}
-                  placeholder="e.g. High-altitude roasted Chilgoza from North Pakistan"
+                  placeholder="e.g. High-altitude organic harvest from Gilgit-Baltistan"
                   className="w-full px-3 py-2 border rounded-lg bg-slate-50"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Image URL</label>
+                <label className="block font-semibold mb-1">Image Path or URL</label>
                 <input
-                  type="url"
+                  type="text"
                   value={categoryForm.image}
                   onChange={(e) => setCategoryForm({ ...categoryForm, image: e.target.value })}
+                  placeholder="/images/products/apricot_double.jpg"
                   className="w-full px-3 py-2 border rounded-lg bg-slate-50 font-mono text-[11px]"
                   required
                 />

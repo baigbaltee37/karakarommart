@@ -45,8 +45,8 @@ export const AboutPage: React.FC = () => {
 
           <div className="relative rounded-2xl overflow-hidden border border-[#E6DEC8] shadow-md">
             <img
-              src="https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=800&q=80"
-              alt="Karakoram Mountain Peaks"
+              src="/images/products/apricot_orchard.jpg"
+              alt="High-Altitude Mountain Apricot Orchard"
               className="w-full h-80 sm:h-96 object-cover"
             />
             <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent p-4 text-white text-xs">

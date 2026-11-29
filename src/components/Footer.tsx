@@ -1,5 +1,5 @@
 import React from 'react';
-import { Phone, Mail, MapPin, MessageCircle, ShieldCheck, Truck, ChevronRight } from 'lucide-react';
+import { Phone, Mail, Clock, MessageCircle, ShieldCheck, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export const Footer: React.FC = () => {
@@ -46,7 +46,14 @@ export const Footer: React.FC = () => {
             </div>
             <div>
               <div className="font-bold text-white">Direct WhatsApp Support</div>
-              <div className="text-white/60">{settings.contact.whatsapp}</div>
+              <a
+                href={`https://wa.me/${settings.contact.whatsapp.replace(/[^0-9]/g, '')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-white/60 hover:text-[#C59B27] transition-colors"
+              >
+                {settings.contact.whatsapp}
+              </a>
             </div>
           </div>
 
@@ -85,21 +92,35 @@ export const Footer: React.FC = () => {
             </div>
 
             <p className="text-xs text-white/70 leading-relaxed font-light max-w-sm">
-              Pakistan's dedicated online brand for premium dry fruits, cold-mountain apricots, Kagzi almonds, and bespoke corporate gifts directly harvested in the Karakoram range.
+              Pakistan's dedicated online brand for authentic mountain dry fruits, sun-dried Hunza apricots, Skardu walnuts, pure Shilajit, cold-pressed apricot oil, and mountain preserves harvested across the Karakoram range.
             </p>
 
-            <div className="space-y-2 text-xs text-white/80 pt-2">
-              <div className="flex items-start gap-2">
-                <MapPin className="w-4 h-4 text-[#C59B27] flex-shrink-0 mt-0.5" />
-                <span>{settings.contact.address}</span>
-              </div>
+            <div className="space-y-2.5 text-xs text-white/80 pt-2">
               <div className="flex items-center gap-2">
                 <Phone className="w-4 h-4 text-[#C59B27] flex-shrink-0" />
-                <span>Call: {settings.contact.phone}</span>
+                <a
+                  href={`tel:${settings.contact.phone.replace(/[^+\d]/g, '')}`}
+                  className="hover:text-[#C59B27] transition-colors"
+                >
+                  Call: {settings.contact.phone}
+                </a>
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#C59B27] flex-shrink-0" />
-                <span>{settings.contact.email}</span>
+                <a
+                  href={`mailto:${settings.contact.email}`}
+                  className="hover:text-[#C59B27] transition-colors"
+                >
+                  {settings.contact.email}
+                </a>
+              </div>
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#C59B27] flex-shrink-0" />
+                <span>
+                  {settings.contact.workingHours?.toLowerCase().includes('open')
+                    ? settings.contact.workingHours
+                    : `Open ${settings.contact.workingHours || '24 Hours'}`}
+                </span>
               </div>
             </div>
           </div>
@@ -111,33 +132,28 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2 text-xs text-white/75">
               <li>
-                <button onClick={() => handleNav('shop', 'almonds')} className="hover:text-[#C59B27] transition-colors">
-                  Gilgit Almonds (Badam)
-                </button>
-              </li>
-              <li>
                 <button onClick={() => handleNav('shop', 'dried-apricots')} className="hover:text-[#C59B27] transition-colors">
-                  Hunza Apricots (Khubani)
+                  Dried Apricots &amp; Kernels
                 </button>
               </li>
               <li>
-                <button onClick={() => handleNav('shop', 'walnuts')} className="hover:text-[#C59B27] transition-colors">
-                  Skardu Walnuts (Akhrot)
+                <button onClick={() => handleNav('shop', 'walnuts-kilow')} className="hover:text-[#C59B27] transition-colors">
+                  Walnuts &amp; Kilow
                 </button>
               </li>
               <li>
-                <button onClick={() => handleNav('shop', 'mixed-dry-fruits')} className="hover:text-[#C59B27] transition-colors">
-                  Pine Nuts (Chilgoza)
+                <button onClick={() => handleNav('shop', 'berries-figs')} className="hover:text-[#C59B27] transition-colors">
+                  Figs, Cherries &amp; Berries
                 </button>
               </li>
               <li>
-                <button onClick={() => handleNav('shop', 'pistachios')} className="hover:text-[#C59B27] transition-colors">
-                  Salted Pistachios (Pista)
+                <button onClick={() => handleNav('shop', 'mountain-herbs')} className="hover:text-[#C59B27] transition-colors font-semibold text-[#C59B27]">
+                  Shilajit &amp; Mountain Herbs
                 </button>
               </li>
               <li>
-                <button onClick={() => handleNav('shop', 'premium-gift-boxes')} className="hover:text-[#C59B27] transition-colors font-semibold text-[#C59B27]">
-                  Luxury Gift Boxes
+                <button onClick={() => handleNav('shop', 'oils-jams-sweets')} className="hover:text-[#C59B27] transition-colors">
+                  Apricot Oil, Jams &amp; Candy
                 </button>
               </li>
             </ul>

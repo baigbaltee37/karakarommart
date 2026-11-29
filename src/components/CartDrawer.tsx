@@ -114,7 +114,7 @@ export const CartDrawer: React.FC = () => {
                 <div>
                   <h3 className="font-serif text-base font-semibold text-slate-800">Your cart is empty</h3>
                   <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                    Explore our mountain-harvested almonds, Hunza apricots, walnuts, and gift hampers.
+                    Explore our sun-dried apricots, mountain walnuts, Shilajit, cold-pressed apricot oil, and berries.
                   </p>
                 </div>
                 <button

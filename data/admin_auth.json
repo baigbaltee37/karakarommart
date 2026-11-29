@@ -1,8 +1,27 @@
 {
-  "email": "baigbaltee37@gmail.com",
-  "passwordHash": "",
-  "salt": "",
-  "isSetupComplete": false,
-  "createdAt": "2026-10-11T10:24:30.000Z",
-  "updatedAt": "2026-10-11T10:24:30.000Z"
+  "version": 2,
+  "admins": [
+    {
+      "id": "adm-owner-1",
+      "email": "baigbaltee37@gmail.com",
+      "name": "Store Owner",
+      "role": "super_admin",
+      "passwordHash": "59e8eb5eb9ee13083fdd719608e58da96fee07c94467b98ab2f4b25b87f41104f0f63be2e4dcf1f5f02746a6d2cba005650c0451fb7e459c97321236080399ec",
+      "salt": "ffee5c00e3d7327cf3a5fd354d9a432e",
+      "hashAlgorithm": "scrypt",
+      "isActive": true,
+      "isSetupComplete": true,
+      "twoFactorEnabled": false,
+      "failedLoginCount": 0,
+      "createdAt": "2026-10-11T10:24:30.000Z",
+      "updatedAt": "2026-11-28T06:01:41.814Z"
+    }
+  ],
+  "securitySettings": {
+    "idleTimeoutMinutes": 30,
+    "sessionMaxHours": 12,
+    "require2FAForAdmins": false,
+    "maxFailedAttempts": 5,
+    "lockoutMinutes": 15
+  }
 }

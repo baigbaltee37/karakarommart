@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Phone, Mail, MapPin, MessageSquare, Clock, CheckCircle2, AlertCircle, Send } from 'lucide-react';
+import { Phone, Mail, MessageSquare, Clock, CheckCircle2, AlertCircle, Send } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export const ContactPage: React.FC = () => {
@@ -79,7 +79,7 @@ export const ContactPage: React.FC = () => {
               {settings.contact.whatsapp}
             </p>
             <a
-              href={`https://wa.me/923008594210?text=Assalam-o-Alaikum!%20I%20have%20an%20inquiry%20regarding%20KARAKAROM%20MART%20dry%20fruits.`}
+              href={`https://wa.me/${(settings.contact.whatsapp || '923155449778').replace(/[^0-9]/g, '')}?text=Assalam-o-Alaikum!%20I%20have%20an%20inquiry%20regarding%20KARAKAROM%20MART%20dry%20fruits.`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-block w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl text-center transition-colors"
@@ -88,13 +88,18 @@ export const ContactPage: React.FC = () => {
             </a>
           </div>
 
-          {/* Call & Address Card */}
+          {/* Phone, Email & Operating Hours Card */}
           <div className="bg-white p-6 rounded-2xl border border-[#E6DEC8] space-y-4 text-xs text-slate-600">
             <div className="flex items-start gap-3">
               <Phone className="w-4 h-4 text-[#C59B27] flex-shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-slate-900 block">Phone Support</span>
-                <span>{settings.contact.phone}</span>
+                <a
+                  href={`tel:${settings.contact.phone.replace(/[^+\d]/g, '')}`}
+                  className="text-slate-700 hover:text-[#0D3022] hover:underline font-medium"
+                >
+                  {settings.contact.phone}
+                </a>
               </div>
             </div>
 
@@ -102,15 +107,12 @@ export const ContactPage: React.FC = () => {
               <Mail className="w-4 h-4 text-[#C59B27] flex-shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-slate-900 block">Email Inquiries</span>
-                <span>{settings.contact.email}</span>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <MapPin className="w-4 h-4 text-[#C59B27] flex-shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold text-slate-900 block">Locations</span>
-                <span>{settings.contact.address}</span>
+                <a
+                  href={`mailto:${settings.contact.email}`}
+                  className="text-slate-700 hover:text-[#0D3022] hover:underline font-medium"
+                >
+                  {settings.contact.email}
+                </a>
               </div>
             </div>
 
@@ -118,7 +120,11 @@ export const ContactPage: React.FC = () => {
               <Clock className="w-4 h-4 text-[#C59B27] flex-shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-slate-900 block">Operating Hours</span>
-                <span>{settings.contact.workingHours}</span>
+                <span className="text-slate-700 font-medium">
+                  {settings.contact.workingHours?.toLowerCase().includes('open')
+                    ? settings.contact.workingHours
+                    : `Open ${settings.contact.workingHours || '24 Hours'}`}
+                </span>
               </div>
             </div>
           </div>

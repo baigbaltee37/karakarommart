@@ -4,7 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { Order } from '../types';
 
 export const OrderConfirmationPage: React.FC = () => {
-  const { lastPlacedOrderNumber, setCurrentView, settings } = useStore();
+  const { lastPlacedOrderNumber, lastPlacedOrderPhone, setCurrentView, settings } = useStore();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -16,7 +16,10 @@ export const OrderConfirmationPage: React.FC = () => {
 
     const fetchOrder = async () => {
       try {
-        const res = await fetch(`/api/orders/${lastPlacedOrderNumber}`);
+        const phoneParam = lastPlacedOrderPhone
+          ? `?phone=${encodeURIComponent(lastPlacedOrderPhone)}`
+          : '';
+        const res = await fetch(`/api/orders/${encodeURIComponent(lastPlacedOrderNumber)}${phoneParam}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.order) {
@@ -31,7 +34,7 @@ export const OrderConfirmationPage: React.FC = () => {
     };
 
     fetchOrder();
-  }, [lastPlacedOrderNumber]);
+  }, [lastPlacedOrderNumber, lastPlacedOrderPhone]);
 
   const handlePrint = () => {
     window.print();
@@ -68,7 +71,7 @@ export const OrderConfirmationPage: React.FC = () => {
           Shukriya! Your Order has been Placed
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto">
-          We have received your order. Our team in Gilgit / Islamabad will freshly package your dry fruits and dispatch them via trusted courier.
+          We have received your order. Our team will freshly package your dry fruits and dispatch them via trusted courier.
         </p>
 
         <div className="inline-block bg-white px-5 py-2.5 rounded-xl border border-slate-300 shadow-2xs font-mono font-bold text-sm text-[#0D3022] tracking-wider mt-2">
@@ -129,10 +132,16 @@ export const OrderConfirmationPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs text-slate-600 border-b border-slate-100 pb-6">
             <div className="space-y-1">
               <h4 className="font-semibold text-slate-900 mb-2">Delivery Details:</h4>
-              <p><strong>Recipient:</strong> {order.customer.fullName}</p>
-              <p><strong>Mobile:</strong> {order.customer.phone}</p>
-              <p><strong>Address:</strong> {order.customer.address}, {order.customer.city}</p>
-              {order.customer.notes && <p><strong>Notes:</strong> {order.customer.notes}</p>}
+              {order.piiRedacted ? (
+                <p><strong>City:</strong> {order.customer.city} <span className="text-slate-400">(Private details hidden)</span></p>
+              ) : (
+                <>
+                  <p><strong>Recipient:</strong> {order.customer.fullName}</p>
+                  <p><strong>Mobile:</strong> {order.customer.phone}</p>
+                  <p><strong>Address:</strong> {order.customer.address}, {order.customer.city}</p>
+                  {order.customer.notes && <p><strong>Notes:</strong> {order.customer.notes}</p>}
+                </>
+              )}
             </div>
 
             <div className="space-y-1">
