@@ -1,6 +1,28 @@
 {
   "logs": [
     {
+      "id": "aud-1796452438600-4091d7",
+      "timestamp": "2026-12-05T06:33:58.600Z",
+      "actorEmail": "baigbaltee37@gmail.com",
+      "actorRole": "super_admin",
+      "action": "Failed Login Attempt",
+      "category": "auth",
+      "details": "Incorrect password (attempt 1 of 5).",
+      "ip": "127.0.0.1",
+      "severity": "warning"
+    },
+    {
+      "id": "aud-1796452393160-58a5a7",
+      "timestamp": "2026-12-05T06:33:13.160Z",
+      "actorEmail": "maisambaig37@gmail.com",
+      "actorRole": "anonymous",
+      "action": "Failed Login Attempt",
+      "category": "auth",
+      "details": "Login failed (unknown or uninitialized admin email).",
+      "ip": "127.0.0.1",
+      "severity": "warning"
+    },
+    {
       "id": "aud-1795846075120-0f7895",
       "timestamp": "2026-11-28T06:07:55.120Z",
       "actorEmail": "sec-verifier@karakorammart.test",

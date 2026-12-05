@@ -4,7 +4,6 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_SETTINGS } from './src/data/mockData.ts';
 import {
   AdminRole,
@@ -29,12 +28,14 @@ import {
   isValidSafeImagePath,
   phonesMatchForOrderVerification,
   redactOrderPii,
+  signStatelessToken,
   SlidingWindowRateLimiter,
   timingSafeEqualStrings,
   VALID_ADMIN_ROLES,
   validateAndPrepareImageUpload,
   validatePasswordStrength,
   verifyPasswordRecord,
+  verifyStatelessToken,
   verifyTotpCode,
 } from './server/security.ts';
 
@@ -43,21 +44,74 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function resolveBundledDir(subpath: string): string {
+  const candidates = [
+    path.join(process.cwd(), subpath),
+    path.join(__dirname, subpath),
+    path.join(__dirname, '..', subpath),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return path.join(process.cwd(), subpath);
+}
+
+function isDirWritable(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.probe_${process.pid}_${Date.now()}`);
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isVercelRuntime = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+const BUNDLED_DATA_DIR = resolveBundledDir('data');
+const DATA_DIR = !isVercelRuntime && isDirWritable(BUNDLED_DATA_DIR) ? BUNDLED_DATA_DIR : '/tmp/karakoram-data';
+
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (DATA_DIR !== BUNDLED_DATA_DIR) {
+    for (const filename of ['store_db.json', 'admin_auth.json', 'audit_logs.json']) {
+      const src = path.join(BUNDLED_DATA_DIR, filename);
+      const dst = path.join(DATA_DIR, filename);
+      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+        fs.copyFileSync(src, dst);
+      }
+    }
+  }
+} catch (err) {
+  console.error('Warning initializing DATA_DIR:', err);
+}
+
+const BUNDLED_UPLOAD_DIR = path.join(resolveBundledDir('public'), 'images', 'uploads');
+const UPLOAD_DIR = !isVercelRuntime && isDirWritable(BUNDLED_UPLOAD_DIR) ? BUNDLED_UPLOAD_DIR : '/tmp/karakoram-uploads';
+
+try {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+} catch {
+  // Handled gracefully when running in restricted environments
+}
+
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
-const PORT = 3000;
-const DATA_DIR = path.join(__dirname, 'data');
+const PORT = Number(process.env.PORT) || 3000;
 const DB_FILE = path.join(DATA_DIR, 'store_db.json');
 const AUTH_FILE = path.join(DATA_DIR, 'admin_auth.json');
 const AUDIT_FILE = path.join(DATA_DIR, 'audit_logs.json');
-const UPLOAD_DIR = path.join(__dirname, 'public', 'images', 'uploads');
 const SESSION_COOKIE_NAME = 'km_admin_session';
+const SESSION_ACT_COOKIE_NAME = 'km_admin_act';
 
-// Ensure data & upload directories exist
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+if (UPLOAD_DIR !== BUNDLED_UPLOAD_DIR) {
+  app.use('/images/uploads', express.static(UPLOAD_DIR));
+}
 
 // ============================================================================
 // DATABASE INITIALIZATION
@@ -133,6 +187,7 @@ function loadDatabase(): DatabaseSchema {
 
 function saveDatabase(database: DatabaseSchema) {
   try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(DB_FILE, JSON.stringify(database, null, 2), 'utf-8');
   } catch (err) {
     console.error('Error writing to DB file:', err);
@@ -145,7 +200,7 @@ const db = loadDatabase();
 // ADMIN AUTH, RBAC, 2FA & AUDIT LOG STORES
 // ============================================================================
 
-const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'baigbaltee37@gmail.com').toLowerCase().trim();
+const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'maisambaig37@gmail.com').toLowerCase().trim();
 
 interface AdminAccountRecord {
   id: string;
@@ -236,8 +291,8 @@ function loadAdminAuthStore(): AdminAuthStore {
           admins: [ownerRecord],
           securitySettings: { ...DEFAULT_SECURITY_SETTINGS },
         };
-        syncEnvPasswordIfSet(migrated);
         saveAdminAuthStore(migrated);
+        syncEnvAdminConfig(migrated);
         return migrated;
       }
 
@@ -249,9 +304,7 @@ function loadAdminAuthStore(): AdminAuthStore {
           ...(raw.securitySettings || {}),
         },
       };
-      if (syncEnvPasswordIfSet(store)) {
-        saveAdminAuthStore(store);
-      }
+      syncEnvAdminConfig(store);
       return store;
     }
   } catch (err) {
@@ -283,35 +336,71 @@ function loadAdminAuthStore(): AdminAuthStore {
     ],
     securitySettings: { ...DEFAULT_SECURITY_SETTINGS },
   };
-  saveAdminAuthStore(initialStore);
   return initialStore;
 }
 
-function syncEnvPasswordIfSet(store: AdminAuthStore): boolean {
+function syncEnvAdminConfig(store: AdminAuthStore): boolean {
+  let changed = false;
+  const hasExplicitEnvEmail = Boolean(process.env.ADMIN_EMAIL?.trim());
   const envPassword = process.env.ADMIN_PASSWORD?.trim();
-  if (!envPassword || envPassword.length < 8) return false;
-  const owner = store.admins.find((a) => a.email === DEFAULT_ADMIN_EMAIL) || store.admins.find((a) => a.role === 'super_admin');
-  if (!owner) return false;
 
-  const check = verifyPasswordRecord(envPassword, owner.salt, owner.passwordHash, owner.hashAlgorithm);
-  if (!owner.isSetupComplete || !check.valid || check.needsRehash) {
-    const scryptHash = hashPasswordScrypt(envPassword);
-    owner.passwordHash = scryptHash.passwordHash;
-    owner.salt = scryptHash.salt;
-    owner.hashAlgorithm = 'scrypt';
-    owner.isSetupComplete = true;
-    owner.isActive = true;
-    owner.failedLoginCount = 0;
-    owner.lockedUntil = undefined;
-    owner.updatedAt = new Date().toISOString();
-    return true;
+  let targetAdmin =
+    store.admins.find((a) => a.email === DEFAULT_ADMIN_EMAIL) ||
+    (!hasExplicitEnvEmail ? store.admins.find((a) => a.id === 'adm-owner-1') : undefined);
+
+  if (!targetAdmin && hasExplicitEnvEmail) {
+    targetAdmin = {
+      id: 'adm-env-owner',
+      email: DEFAULT_ADMIN_EMAIL,
+      name: 'Store Owner (Env)',
+      role: 'super_admin',
+      passwordHash: '',
+      salt: '',
+      hashAlgorithm: 'scrypt',
+      isActive: true,
+      isSetupComplete: false,
+      twoFactorEnabled: false,
+      failedLoginCount: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    store.admins.push(targetAdmin);
+    changed = true;
   }
-  return false;
+
+  if (!targetAdmin) return changed;
+
+  if (envPassword) {
+    if (envPassword.length < 8) {
+      console.warn('ADMIN_PASSWORD environment variable is shorter than 8 characters and was ignored.');
+    } else {
+      const check = verifyPasswordRecord(envPassword, targetAdmin.salt, targetAdmin.passwordHash, targetAdmin.hashAlgorithm);
+      if (!targetAdmin.isSetupComplete || !check.valid || check.needsRehash) {
+        const scryptHash = hashPasswordScrypt(envPassword);
+        targetAdmin.passwordHash = scryptHash.passwordHash;
+        targetAdmin.salt = scryptHash.salt;
+        targetAdmin.hashAlgorithm = 'scrypt';
+        targetAdmin.isSetupComplete = true;
+        targetAdmin.isActive = true;
+        targetAdmin.failedLoginCount = 0;
+        targetAdmin.lockedUntil = undefined;
+        targetAdmin.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
 }
 
 function saveAdminAuthStore(store: AdminAuthStore) {
   try {
-    fs.writeFileSync(AUTH_FILE, JSON.stringify(store, null, 2), 'utf-8');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const persistStore: AdminAuthStore = {
+      ...store,
+      admins: store.admins.filter((a) => a.id !== 'adm-env-owner'),
+    };
+    fs.writeFileSync(AUTH_FILE, JSON.stringify(persistStore, null, 2), 'utf-8');
   } catch (err) {
     console.error('Error saving admin auth store:', err);
   }
@@ -333,6 +422,7 @@ function loadAuditStore(): AuditStore {
 
 function saveAuditStore(store: AuditStore) {
   try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(AUDIT_FILE, JSON.stringify({ logs: store.logs.slice(0, 1000) }, null, 2), 'utf-8');
   } catch (err) {
     console.error('Error saving audit store:', err);
@@ -342,8 +432,70 @@ function saveAuditStore(store: AuditStore) {
 const adminAuthStore = loadAdminAuthStore();
 const auditStore = loadAuditStore();
 const activeSessions = new Map<string, ActiveSessionRecord>();
+const revokedSessionIds = new Set<string>();
 const pendingChallenges = new Map<string, Pending2FAChallenge>();
+const consumedChallengeIds = new Set<string>();
 const rateLimiter = new SlidingWindowRateLimiter();
+
+interface SignedSessionPayload {
+  sid: string;
+  aid: string;
+  em: string;
+  rl: AdminRole;
+  cs: string;
+  pe: string;
+  iat: number;
+  exp: number;
+}
+
+interface SignedActivityPayload {
+  sid: string;
+  ts: number;
+  exp: number;
+}
+
+interface SignedChallengePayload {
+  cid: string;
+  aid: string;
+  em: string;
+  exp: number;
+}
+
+const runtimeEphemeralSigningKey = crypto.randomBytes(32);
+
+function getSessionSigningKey(): Buffer {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(`km-session-secret:${envSecret}`).digest();
+  }
+  const envPassword = process.env.ADMIN_PASSWORD?.trim();
+  if (envPassword && envPassword.length >= 8) {
+    return crypto
+      .createHmac('sha256', 'km-env-session-fallback-v3')
+      .update(`${DEFAULT_ADMIN_EMAIL}:${envPassword}`)
+      .digest();
+  }
+  const owner = adminAuthStore.admins.find((a) => a.id === 'adm-owner-1') || adminAuthStore.admins[0];
+  if (owner?.salt && owner?.passwordHash) {
+    return crypto
+      .createHmac('sha256', 'km-server-signing-context-v2')
+      .update(`${owner.id}:${owner.salt}:${owner.passwordHash}`)
+      .digest();
+  }
+  return runtimeEphemeralSigningKey;
+}
+
+function getAdminPasswordEpoch(admin: AdminAccountRecord): string {
+  const envPassword = process.env.ADMIN_PASSWORD?.trim();
+  if (
+    envPassword &&
+    envPassword.length >= 8 &&
+    (admin.id === 'adm-env-owner' || (admin.id === 'adm-owner-1' && admin.email === DEFAULT_ADMIN_EMAIL))
+  ) {
+    return hashSecretToken(`env:${admin.email}:${envPassword}`).slice(0, 12);
+  }
+  return hashSecretToken(`${admin.salt}:${admin.passwordHash || 'pending'}`).slice(0, 12);
+}
 
 function getClientIp(req: Request): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -406,25 +558,61 @@ function parseCookies(req: Request): Record<string, string> {
   return out;
 }
 
-function setSessionCookie(res: Response, token: string, maxAgeSeconds: number) {
-  const cookieStr = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSeconds}`;
-  res.setHeader('Set-Cookie', cookieStr);
+function setSessionCookie(res: Response, token: string, sid: string, maxAgeSeconds: number) {
+  const actToken = signStatelessToken(
+    { sid, ts: Date.now(), exp: Date.now() + maxAgeSeconds * 1000 },
+    getSessionSigningKey(),
+    'km_act_'
+  );
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSeconds}`,
+    `${SESSION_ACT_COOKIE_NAME}=${encodeURIComponent(actToken)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSeconds}`,
+  ]);
+}
+
+function refreshActivityCookie(res: Response, sid: string, maxAgeSeconds: number) {
+  const actToken = signStatelessToken(
+    { sid, ts: Date.now(), exp: Date.now() + maxAgeSeconds * 1000 },
+    getSessionSigningKey(),
+    'km_act_'
+  );
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_ACT_COOKIE_NAME}=${encodeURIComponent(actToken)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSeconds}`
+  );
 }
 
 function clearSessionCookie(res: Response) {
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0`
-  );
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0`,
+    `${SESSION_ACT_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0`,
+  ]);
 }
 
 function createAdminSession(admin: AdminAccountRecord, req: Request, res: Response): ActiveSessionRecord {
   const now = Date.now();
   const maxHours = Math.max(1, Number(adminAuthStore.securitySettings.sessionMaxHours) || 12);
-  const token = `km_sess_${crypto.randomBytes(32).toString('hex')}`;
+  const expiresAt = now + maxHours * 3600 * 1000;
+  const sid = `sess_${crypto.randomBytes(10).toString('hex')}`;
   const csrfToken = crypto.randomBytes(24).toString('hex');
+
+  const token = signStatelessToken(
+    {
+      sid,
+      aid: admin.id,
+      em: admin.email,
+      rl: admin.role,
+      cs: csrfToken,
+      pe: getAdminPasswordEpoch(admin),
+      iat: now,
+      exp: expiresAt,
+    },
+    getSessionSigningKey(),
+    'km_tok_'
+  );
+
   const session: ActiveSessionRecord = {
-    id: `sess_${crypto.randomBytes(8).toString('hex')}`,
+    id: sid,
     token,
     csrfToken,
     adminId: admin.id,
@@ -434,22 +622,26 @@ function createAdminSession(admin: AdminAccountRecord, req: Request, res: Respon
     userAgent: String(req.headers['user-agent'] || 'Unknown').slice(0, 140),
     createdAt: now,
     lastActivityAt: now,
-    expiresAt: now + maxHours * 3600 * 1000,
+    expiresAt,
   };
   activeSessions.set(token, session);
-  setSessionCookie(res, token, maxHours * 3600);
+  setSessionCookie(res, token, sid, maxHours * 3600);
   return session;
 }
 
 function revokeSessionsForAdmin(adminId: string, exceptToken?: string) {
   for (const [tok, sess] of activeSessions.entries()) {
     if (sess.adminId === adminId && tok !== exceptToken) {
+      revokedSessionIds.add(sess.id);
       activeSessions.delete(tok);
     }
   }
 }
 
-function resolveSessionFromRequest(req: Request): {
+function resolveSessionFromRequest(
+  req: Request,
+  res?: Response
+): {
   session: ActiveSessionRecord | null;
   authSource: 'bearer' | 'cookie' | null;
   expiredReason?: string;
@@ -473,41 +665,88 @@ function resolveSessionFromRequest(req: Request): {
     return { session: null, authSource: null };
   }
 
-  const session = activeSessions.get(token);
-  if (!session) {
+  const signingKey = getSessionSigningKey();
+  const payload = verifyStatelessToken<SignedSessionPayload>(token, signingKey, 'km_tok_');
+  if (!payload || !payload.sid || !payload.aid || !payload.cs) {
+    activeSessions.delete(token);
     return { session: null, authSource };
   }
 
+  if (revokedSessionIds.has(payload.sid) || revokedSessionIds.has(token)) {
+    activeSessions.delete(token);
+    return { session: null, authSource, expiredReason: 'Session has been revoked.' };
+  }
+
   const now = Date.now();
+  const maxHours = Math.max(1, Number(adminAuthStore.securitySettings.sessionMaxHours) || 12);
   const idleTimeoutMs = Math.max(1, Number(adminAuthStore.securitySettings.idleTimeoutMinutes) || 30) * 60 * 1000;
 
-  if (now > session.expiresAt) {
+  if (now > payload.exp) {
     activeSessions.delete(token);
     return { session: null, authSource, expiredReason: 'Maximum session duration exceeded.' };
   }
-  if (now - session.lastActivityAt > idleTimeoutMs) {
-    activeSessions.delete(token);
-    recordAudit({
-      actorEmail: session.email,
-      actorRole: session.role,
-      action: 'Session Expired (Inactivity)',
-      category: 'auth',
-      details: `Session automatically expired after ${adminAuthStore.securitySettings.idleTimeoutMinutes} minutes of inactivity.`,
-      ip: session.ip,
-      severity: 'info',
-    });
-    return { session: null, authSource, expiredReason: 'Session expired due to inactivity. Please log in again.' };
-  }
 
-  const admin = adminAuthStore.admins.find((a) => a.id === session.adminId);
+  const admin = adminAuthStore.admins.find((a) => a.id === payload.aid);
   if (!admin || !admin.isActive) {
     activeSessions.delete(token);
     return { session: null, authSource, expiredReason: 'Admin account is disabled.' };
   }
 
-  session.lastActivityAt = now;
-  session.role = admin.role;
-  session.email = admin.email;
+  if (payload.pe !== getAdminPasswordEpoch(admin)) {
+    activeSessions.delete(token);
+    return { session: null, authSource, expiredReason: 'Session invalidated by password change. Please log in again.' };
+  }
+
+  let session = activeSessions.get(token);
+  if (session) {
+    if (now - session.lastActivityAt > idleTimeoutMs) {
+      activeSessions.delete(token);
+      revokedSessionIds.add(session.id);
+      recordAudit({
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: 'Session Expired (Inactivity)',
+        category: 'auth',
+        details: `Session automatically expired after ${adminAuthStore.securitySettings.idleTimeoutMinutes} minutes of inactivity.`,
+        ip: session.ip,
+        severity: 'info',
+      });
+      return { session: null, authSource, expiredReason: 'Session expired due to inactivity. Please log in again.' };
+    }
+    session.lastActivityAt = now;
+    session.role = admin.role;
+    session.email = admin.email;
+  } else {
+    // Reconstruct verified session on cold serverless container
+    const actCookie = cookies[SESSION_ACT_COOKIE_NAME];
+    if (actCookie) {
+      const actPayload = verifyStatelessToken<SignedActivityPayload>(actCookie, signingKey, 'km_act_');
+      if (actPayload && actPayload.sid === payload.sid && now - actPayload.ts > idleTimeoutMs) {
+        return { session: null, authSource, expiredReason: 'Session expired due to inactivity. Please log in again.' };
+      }
+    }
+
+    session = {
+      id: payload.sid,
+      token,
+      csrfToken: payload.cs,
+      adminId: admin.id,
+      email: admin.email,
+      role: admin.role,
+      ip: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || 'Unknown').slice(0, 140),
+      createdAt: payload.iat || now,
+      lastActivityAt: now,
+      expiresAt: payload.exp,
+    };
+    activeSessions.set(token, session);
+  }
+
+  if (res && authSource === 'cookie') {
+    const remainingSec = Math.max(60, Math.floor((payload.exp - now) / 1000));
+    refreshActivityCookie(res, session.id, Math.min(maxHours * 3600, remainingSec));
+  }
+
   return { session, authSource };
 }
 
@@ -529,7 +768,7 @@ function isOriginAllowedForRequest(req: Request): boolean {
 }
 
 function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const { session, authSource, expiredReason } = resolveSessionFromRequest(req);
+  const { session, authSource, expiredReason } = resolveSessionFromRequest(req, res);
   if (!session) {
     if (authSource === 'cookie') {
       clearSessionCookie(res);
@@ -625,6 +864,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // ============================================================================
 // PUBLIC STOREFRONT ENDPOINTS
 // ============================================================================
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true, service: 'karakarom-mart-api' });
+});
 
 app.get('/api/products', (_req: Request, res: Response) => {
   res.json({ success: true, products: db.products });
@@ -998,15 +1241,21 @@ app.post('/api/admin/login', (req: Request, res: Response) => {
   // If 2FA is enabled on this admin, require TOTP / recovery code step before issuing session
   if (admin.twoFactorEnabled && admin.twoFactorSecret) {
     saveAdminAuthStore(adminAuthStore);
-    const challengeToken = `2fa_${crypto.randomBytes(24).toString('hex')}`;
-    pendingChallenges.set(challengeToken, {
-      challengeToken,
+    const cid = `c2fa_${crypto.randomBytes(10).toString('hex')}`;
+    const exp = Date.now() + 5 * 60 * 1000;
+    const challengeToken = signStatelessToken(
+      { cid, aid: admin.id, em: admin.email, exp },
+      getSessionSigningKey(),
+      'km_2fa_'
+    );
+    pendingChallenges.set(cid, {
+      challengeToken: cid,
       adminId: admin.id,
       email: admin.email,
       ip,
       userAgent: String(req.headers['user-agent'] || 'Unknown').slice(0, 140),
       attempts: 0,
-      expiresAt: Date.now() + 5 * 60 * 1000,
+      expiresAt: exp,
     });
     return res.json({
       success: true,
@@ -1058,15 +1307,35 @@ app.post('/api/admin/login/verify-2fa', (req: Request, res: Response) => {
     return res.status(400).json({ success: false, message: 'Verification challenge token and code are required.' });
   }
 
-  const challenge = pendingChallenges.get(challengeToken);
-  if (!challenge || challenge.expiresAt < Date.now()) {
-    if (challenge) pendingChallenges.delete(challengeToken);
+  const challengePayload = verifyStatelessToken<SignedChallengePayload>(
+    challengeToken,
+    getSessionSigningKey(),
+    'km_2fa_'
+  );
+  if (!challengePayload || !challengePayload.cid || consumedChallengeIds.has(challengePayload.cid)) {
     return res.status(401).json({ success: false, message: '2FA challenge expired. Please log in again.' });
   }
 
-  const admin = adminAuthStore.admins.find((a) => a.id === challenge.adminId);
+  let challenge = pendingChallenges.get(challengePayload.cid);
+  if (!challenge) {
+    challenge = {
+      challengeToken: challengePayload.cid,
+      adminId: challengePayload.aid,
+      email: challengePayload.em,
+      ip,
+      userAgent: String(req.headers['user-agent'] || 'Unknown').slice(0, 140),
+      attempts: 0,
+      expiresAt: challengePayload.exp,
+    };
+    pendingChallenges.set(challengePayload.cid, challenge);
+  } else if (challenge.expiresAt < Date.now()) {
+    pendingChallenges.delete(challengePayload.cid);
+    return res.status(401).json({ success: false, message: '2FA challenge expired. Please log in again.' });
+  }
+
+  const admin = adminAuthStore.admins.find((a) => a.id === challengePayload.aid);
   if (!admin || !admin.isActive || !admin.twoFactorSecret) {
-    pendingChallenges.delete(challengeToken);
+    pendingChallenges.delete(challengePayload.cid);
     return res.status(401).json({ success: false, message: '2FA verification unavailable.' });
   }
 
@@ -1086,7 +1355,8 @@ app.post('/api/admin/login/verify-2fa', (req: Request, res: Response) => {
   if (!totpCheck.valid && !usedRecoveryCode) {
     challenge.attempts += 1;
     if (challenge.attempts >= 5) {
-      pendingChallenges.delete(challengeToken);
+      pendingChallenges.delete(challengePayload.cid);
+      consumedChallengeIds.add(challengePayload.cid);
       recordAudit({
         actorEmail: admin.email,
         actorRole: admin.role,
@@ -1110,7 +1380,8 @@ app.post('/api/admin/login/verify-2fa', (req: Request, res: Response) => {
     return res.status(401).json({ success: false, message: 'Invalid authenticator or recovery code.' });
   }
 
-  pendingChallenges.delete(challengeToken);
+  pendingChallenges.delete(challengePayload.cid);
+  consumedChallengeIds.add(challengePayload.cid);
   if (totpCheck.matchedStep !== undefined) {
     admin.lastTotpStep = totpCheck.matchedStep;
   }
@@ -1145,7 +1416,7 @@ app.post('/api/admin/login/verify-2fa', (req: Request, res: Response) => {
 
 // 4. Verify active session (supports HttpOnly cookie or Bearer token)
 app.get('/api/admin/verify', (req: Request, res: Response) => {
-  const { session, authSource, expiredReason } = resolveSessionFromRequest(req);
+  const { session, authSource, expiredReason } = resolveSessionFromRequest(req, res);
   if (!session) {
     if (authSource === 'cookie') clearSessionCookie(res);
     return res.status(401).json({
@@ -1173,6 +1444,7 @@ app.get('/api/admin/verify', (req: Request, res: Response) => {
 app.post('/api/admin/logout', (req: Request, res: Response) => {
   const { session } = resolveSessionFromRequest(req);
   if (session) {
+    revokedSessionIds.add(session.id);
     activeSessions.delete(session.token);
     recordAudit({
       actorEmail: session.email,
@@ -2087,6 +2359,7 @@ app.post('/api/admin/sessions/:sessionId/revoke', requireAdmin, requireRoles('su
   if (!revokedToken) {
     return res.status(404).json({ success: false, message: 'Active session not found.' });
   }
+  revokedSessionIds.add(sessionId);
   activeSessions.delete(revokedToken);
 
   recordAudit({
@@ -2144,16 +2417,18 @@ app.all('/api/admin/*', (_req: Request, res: Response) => {
 async function startServer() {
   const isDev = process.env.NODE_ENV !== 'production';
 
-  if (isDev) {
+  if (isDev && !isVercelRuntime) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
+    const distDir = resolveBundledDir('dist');
+    app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
@@ -2162,4 +2437,9 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!isVercelRuntime) {
+  startServer();
+}
+
+export default app;
+

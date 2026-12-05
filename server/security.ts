@@ -438,3 +438,51 @@ export function redactOrderPii(order: Order): Order & { piiRedacted: boolean } {
     piiRedacted: true,
   };
 }
+
+// ============================================================================
+// STATELESS HMAC-SHA256 TOKEN SIGNING (SERVERLESS-COMPATIBLE SESSIONS & 2FA)
+// ============================================================================
+
+export function signStatelessToken(
+  payload: Record<string, unknown>,
+  signingKey: Buffer,
+  prefix = 'km_tok_'
+): string {
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', signingKey).update(encodedPayload).digest('base64url');
+  return `${prefix}${encodedPayload}.${sig}`;
+}
+
+export function verifyStatelessToken<T extends { exp?: number }>(
+  token: string,
+  signingKey: Buffer,
+  prefix = 'km_tok_'
+): T | null {
+  if (!token || typeof token !== 'string' || !token.startsWith(prefix)) {
+    return null;
+  }
+  const body = token.slice(prefix.length);
+  const dotIdx = body.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === body.length - 1) {
+    return null;
+  }
+  const encodedPayload = body.slice(0, dotIdx);
+  const providedSig = body.slice(dotIdx + 1);
+  const expectedSig = crypto.createHmac('sha256', signingKey).update(encodedPayload).digest('base64url');
+
+  if (!timingSafeEqualStrings(providedSig, expectedSig)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as T;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.exp === 'number' && parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+

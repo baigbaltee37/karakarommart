@@ -16,6 +16,18 @@ import { useStore } from '../context/StoreContext';
 
 type LoginScreenMode = 'login' | 'two-factor' | 'setup' | 'reset';
 
+async function safeParseJson(res: Response): Promise<Record<string, any> | null> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return null;
+  }
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export const AdminLoginPage: React.FC = () => {
   const { loginAdmin, setCurrentView, isAdminAuthenticated } = useStore();
 
@@ -52,15 +64,13 @@ export const AdminLoginPage: React.FC = () => {
     const fetchStatus = async () => {
       try {
         const res = await fetch('/api/admin/auth-status', { credentials: 'include' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && !data.isSetupComplete) {
-            setMode('setup');
-            if (data.setupEmail) setEmailInput(data.setupEmail);
-          }
+        const data = await safeParseJson(res);
+        if (res.ok && data?.success && !data.isSetupComplete) {
+          setMode('setup');
+          if (data.setupEmail) setEmailInput(data.setupEmail);
         }
       } catch {
-        // ignore
+        // ignore network probe errors on initial mount
       } finally {
         setAuthLoading(false);
       }
@@ -90,7 +100,14 @@ export const AdminLoginPage: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
+      const data = await safeParseJson(res);
+      if (!data) {
+        setErrorMessage(
+          `Authentication endpoint unavailable (HTTP ${res.status}). Ensure backend API routes are deployed.`
+        );
+        return;
+      }
+
       if (res.ok && data.success) {
         if (data.requiresTwoFactor && data.challengeToken) {
           setChallengeToken(data.challengeToken);
@@ -146,8 +163,8 @@ export const AdminLoginPage: React.FC = () => {
           code: twoFactorCode.trim(),
         }),
       });
-      const data = await res.json();
-      if (res.ok && data.success && data.token) {
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success && data.token) {
         setSuccessMessage('Two-factor authentication verified! Loading dashboard...');
         setTimeout(() => {
           loginAdmin({
@@ -159,7 +176,7 @@ export const AdminLoginPage: React.FC = () => {
           });
         }, 300);
       } else {
-        setErrorMessage(data.message || 'Invalid verification code.');
+        setErrorMessage(data?.message || `Invalid verification code (HTTP ${res.status}).`);
       }
     } catch {
       setErrorMessage('Network error during 2FA verification.');
@@ -195,8 +212,8 @@ export const AdminLoginPage: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
-      if (res.ok && data.success && data.token) {
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success && data.token) {
         setSuccessMessage('Admin account secured and activated! Redirecting...');
         setTimeout(() => {
           loginAdmin({
@@ -208,7 +225,7 @@ export const AdminLoginPage: React.FC = () => {
           });
         }, 400);
       } else {
-        setErrorMessage(data.message || 'Failed to complete setup.');
+        setErrorMessage(data?.message || `Failed to complete setup (HTTP ${res.status}).`);
       }
     } catch {
       setErrorMessage('Server error while saving admin password.');
@@ -227,8 +244,8 @@ export const AdminLoginPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: emailInput.trim() }),
       });
-      const data = await res.json();
-      if (data.message) setGuidanceMessage(data.message);
+      const data = await safeParseJson(res);
+      if (data?.message) setGuidanceMessage(data.message);
     } catch {
       // ignore
     }
@@ -266,8 +283,8 @@ export const AdminLoginPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyPayload),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success) {
         setSuccessMessage(data.message || 'Password updated! You can now log in.');
         setPasswordInput('');
         setNewPasswordInput('');
@@ -275,7 +292,7 @@ export const AdminLoginPage: React.FC = () => {
         setResetTokenInput('');
         setTimeout(() => setMode('login'), 900);
       } else {
-        setErrorMessage(data.message || 'Unable to reset password.');
+        setErrorMessage(data?.message || `Unable to reset password (HTTP ${res.status}).`);
       }
     } catch {
       setErrorMessage('Network error resetting password.');

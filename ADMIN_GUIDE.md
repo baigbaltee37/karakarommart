@@ -4,43 +4,47 @@
 
 - **Admin Login Portal**: [`/admin/login`](/admin/login)
 - **Admin Management Dashboard**: [`/admin`](/admin)
-- **Authorized Administrator Email**: `baigbaltee37@gmail.com`
+- **Authorized Administrator Email**: `maisambaig37@gmail.com`
 
 ---
 
 ## 2. Security & Authentication Architecture
 
-KARAKAROM MART enforces banking-grade security standards for store administration:
+KARAKAROM MART enforces strict security controls for store administration:
 
 1. **Zero Credential Exposure**:
-   - No passwords are ever hardcoded in frontend code, client bundles, or logged to disk.
-   - Client and server communication uses encrypted JSON payloads over HTTPS.
+   - No passwords are ever hardcoded in frontend code, client bundles, or source files.
+   - Admin credentials and session secrets are configured via server-side environment variables (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`).
 
-2. **PBKDF2 Key Derivation with SHA-512**:
-   - Passwords are encrypted using **PBKDF2** (Password-Based Key Derivation Function 2) with **SHA-512**, **100,000 iterations**, and a cryptographically unique 16-byte random salt per account record.
+2. **scrypt Password Hashing & Rate Limiting**:
+   - Passwords are hashed on the server with **Node `crypto.scryptSync`** and a unique 16-byte random salt per account, verified with timing-safe comparison.
+   - Failed login attempts trigger sliding-window rate limiting and temporary account lockout.
 
-3. **Session Security & Auto-Expiry**:
-   - Successful authentication issues a high-entropy cryptographically random Bearer session token (`adm_sess_*`).
-   - Sessions automatically expire after 24 hours of inactivity.
-   - Logging out immediately invalidates and deletes the active session server-side.
+3. **Signed Session Authentication & Auto-Expiry**:
+   - Successful authentication issues HMAC-SHA256 signed `HttpOnly; Secure; SameSite=None; Partitioned` session cookies alongside CSRF protection and optional TOTP two-factor authentication.
+   - Sessions enforce automatic inactivity expiry and server-side logout/revocation.
 
 4. **Strict Route Protection**:
-   - All admin endpoints (`/api/admin/orders`, `/api/admin/products`, `/api/admin/categories`, `/api/admin/settings`, `/api/admin/change-password`) require a verified Bearer token via the `requireAdmin` middleware.
-   - Customers or unauthenticated visitors attempting to access `/admin` are immediately intercepted and redirected to `/admin/login`.
+   - All admin API endpoints (`/api/admin/*`) enforce `requireAdmin` authentication and role-based access control (`requireRoles`).
+   - Unauthenticated visitors to `/admin` are redirected to `/admin/login`.
 
 ---
 
-## 3. First-Time Setup Instructions
+## 3. Vercel & First-Time Setup Instructions
 
-If the admin password has not yet been set:
+### Deploying on Vercel (Recommended)
+1. In your **Vercel Dashboard → Project → Settings → Environment Variables**, add:
+   - `ADMIN_EMAIL` = `maisambaig37@gmail.com`
+   - `ADMIN_PASSWORD` = *(your chosen admin password, minimum 8 characters)*
+   - `SESSION_SECRET` = *(a random 32+ character string for signing admin sessions)*
+2. Redeploy the project so `/api/index.ts` and `vercel.json` take effect.
+3. Visit `/admin/login` and sign in with your configured email and password.
 
+### Local / First-Run Fallback (When `ADMIN_PASSWORD` is Not Set)
+If `ADMIN_PASSWORD` is unset on initial startup:
 1. Navigate to **`/admin/login`** in your browser.
-2. The portal detects that the authorized email is `baigbaltee37@gmail.com` and displays the **Initial Admin Security Setup** card.
-3. Choose a strong password (minimum 8 characters) and confirm it.
-4. Click **"Set Password & Activate Admin Account"**.
-5. The backend generates a unique cryptographic salt, derives the PBKDF2 SHA-512 hash, secures the record in persistent storage (`data/admin_auth.json`), generates your active session token, and automatically redirects you into the **Admin Dashboard** at `/admin`.
-
-*Alternatively, the store owner can set the `ADMIN_PASSWORD` variable in the environment or `.env` file, which the server securely ingests and salts on startup without exposing it to clients.*
+2. The portal detects that the authorized email is `maisambaig37@gmail.com` and displays the **Initial Admin Security Setup** form.
+3. Choose and confirm a password (minimum 8 characters) to activate and `scrypt`-hash the administrator account.
 
 ---
 

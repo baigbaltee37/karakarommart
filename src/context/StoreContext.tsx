@@ -204,7 +204,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     verifyAdminSession();
-  }, [verifyAdminSession]);
+    // Only probe existing cookie session once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loginAdmin = useCallback(
     (payload: AdminLoginPayload) => {
